@@ -105,7 +105,10 @@ enum AuthKeychainStore {
 
         var addQuery = query
         addQuery[kSecAttrLabel as String] = "10x \(key)"
-        addQuery[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlocked
+        // ThisDeviceOnly: keep tokens device-bound and out of iCloud Keychain sync.
+        // The non-ThisDeviceOnly variant is included in iCloud sync if the user has
+        // it enabled, which the desktop builder threat model does not assume.
+        addQuery[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
         addQuery[kSecValueData as String] = value
 
         let addStatus = SecItemAdd(addQuery as CFDictionary, nil)
