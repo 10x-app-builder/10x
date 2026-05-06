@@ -103,9 +103,30 @@ enum Config {
     }
 
     private static func normalizedBaseURL(_ value: String) -> String {
-        var normalized = value
+        var normalized = value.trimmingCharacters(in: .whitespacesAndNewlines)
         while normalized.hasSuffix("/") {
             normalized.removeLast()
+        }
+
+        // Defense-in-depth: refuse non-HTTP(S) schemes outright; in release builds
+        // require HTTPS unless pointing at localhost. Misconfiguring API_BASE_URL
+        // otherwise silently sends the access token over plaintext.
+        guard let url = URL(string: normalized),
+              let scheme = url.scheme?.lowercased(),
+              let host = url.host?.lowercased() else {
+            assertionFailure("API_BASE_URL is not a valid URL: \(normalized)")
+            return normalized
+        }
+
+        let isLocalhost = host == "localhost" || host == "127.0.0.1" || host == "::1"
+        #if DEBUG
+        let acceptable = scheme == "https" || (scheme == "http" && isLocalhost)
+        #else
+        let acceptable = scheme == "https" || (scheme == "http" && isLocalhost)
+        #endif
+
+        if !acceptable {
+            assertionFailure("API_BASE_URL must be HTTPS (got \(scheme)://\(host))")
         }
         return normalized
     }
