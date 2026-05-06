@@ -49,6 +49,21 @@ final class AuthManager {
     private static let startupRefreshTimeoutSeconds: Double = 8
     private static let accessTokenRefreshLeewaySeconds: TimeInterval = 60
 
+    /// SECURITY: dedicated ephemeral session for auth requests so that
+    /// auth-bearing traffic does not share `URLSession.shared`'s global
+    /// cookie jar, credential cache, or HTTP cache with arbitrary builder
+    /// requests. Cookies / cached credentials are explicitly disabled.
+    private static let authSession: URLSession = {
+        let config = URLSessionConfiguration.ephemeral
+        config.httpCookieAcceptPolicy = .never
+        config.httpShouldSetCookies = false
+        config.urlCredentialStorage = nil
+        config.requestCachePolicy = .reloadIgnoringLocalCacheData
+        config.timeoutIntervalForRequest = 30
+        config.timeoutIntervalForResource = 60
+        return URLSession(configuration: config)
+    }()
+
     var isAuthenticated = false
     var isCheckingAuth = false
     var activeSignInProvider: SignInProvider?
@@ -444,7 +459,7 @@ final class AuthManager {
         request.setValue(Config.supabaseAnonKey, forHTTPHeaderField: "apikey")
 
         do {
-            let (data, _) = try await URLSession.shared.data(for: request)
+            let (data, _) = try await Self.authSession.data(for: request)
             if let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
                 let id = json["id"] as? String
                 let email = json["email"] as? String
@@ -654,7 +669,7 @@ final class AuthManager {
         request.setValue(Config.supabaseAnonKey, forHTTPHeaderField: "apikey")
         request.httpBody = try JSONSerialization.data(withJSONObject: ["refresh_token": refreshToken])
 
-        let (data, response) = try await URLSession.shared.data(for: request)
+        let (data, response) = try await Self.authSession.data(for: request)
         guard let httpResponse = response as? HTTPURLResponse,
               httpResponse.statusCode == 200,
               let json = try JSONSerialization.jsonObject(with: data) as? [String: Any],
