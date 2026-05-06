@@ -1968,7 +1968,7 @@ private enum LoginEnvironmentTooling {
 
             for rawURL in urls {
                 guard let url = URL(string: rawURL) else { continue }
-                if NSWorkspace.shared.open(url) {
+                if NSWorkspace.shared.openIfSafeWebURL(url) {
                     return true
                 }
             }

@@ -166,7 +166,12 @@ final class SparkleUpdaterCoordinator: NSObject, SPUUpdaterDelegate, @preconcurr
 
     func openReleaseNotes() {
         guard let url = availableUpdatePrompt?.releaseNotesURL else { return }
-        NSWorkspace.shared.open(url)
+        // SECURITY: the appcast item's release-notes URL is signed only via
+        // the EdDSA signature on the DMG enclosure, not the appcast XML
+        // itself. A hijacked appcast can otherwise set this to
+        // file:///System/Library/CoreServices/Installer.app or a .terminal
+        // and turn the click into host RCE. Only allow http(s).
+        NSWorkspace.shared.openIfSafeWebURL(url)
     }
 
     func allowedChannels(for updater: SPUUpdater) -> Set<String> {

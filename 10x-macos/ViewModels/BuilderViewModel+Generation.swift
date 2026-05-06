@@ -1704,7 +1704,7 @@ extension BuilderViewModel {
                     throw SuperwallManagementServiceError.invalidInput("Link a Superwall application first.")
                 }
                 let opened = await MainActor.run {
-                    NSWorkspace.shared.open(url)
+                    NSWorkspace.shared.openIfSafeWebURL(url)
                 }
                 if opened {
                     return "Opened the linked Superwall dashboard."
@@ -1716,7 +1716,7 @@ extension BuilderViewModel {
                     throw SuperwallManagementServiceError.invalidInput("Link a Superwall application first.")
                 }
                 let opened = await MainActor.run {
-                    NSWorkspace.shared.open(url)
+                    NSWorkspace.shared.openIfSafeWebURL(url)
                 }
                 if opened {
                     return "Opened the linked Superwall paywalls."
@@ -1728,7 +1728,7 @@ extension BuilderViewModel {
                     throw SuperwallManagementServiceError.invalidInput("Link a Superwall application first.")
                 }
                 let opened = await MainActor.run {
-                    NSWorkspace.shared.open(url)
+                    NSWorkspace.shared.openIfSafeWebURL(url)
                 }
                 if opened {
                     return "Opened the linked Superwall templates."

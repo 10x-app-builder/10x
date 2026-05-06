@@ -3235,7 +3235,7 @@ struct EnvironmentVariablesView: View {
             supabaseManagementMessage = nil
             return
         }
-        guard NSWorkspace.shared.open(url) else {
+        guard NSWorkspace.shared.openIfSafeWebURL(url) else {
             supabaseManagementError = friendlySupabaseErrorMessage(
                 for: APIError.invalidResponse,
                 context: .openProject
@@ -3690,7 +3690,7 @@ struct EnvironmentVariablesView: View {
 
     private func openSuperwallDashboard() {
         guard let url = linkedSuperwallDashboardURL,
-              NSWorkspace.shared.open(url) else {
+              NSWorkspace.shared.openIfSafeWebURL(url) else {
             setSuperwallStatus(error: "Link a Superwall application first.")
             return
         }
@@ -3700,7 +3700,7 @@ struct EnvironmentVariablesView: View {
 
     private func openSuperwallPaywallsDashboard() {
         guard let url = linkedSuperwallPaywallsDashboardURL,
-              NSWorkspace.shared.open(url) else {
+              NSWorkspace.shared.openIfSafeWebURL(url) else {
             setSuperwallStatus(error: "Link a Superwall application first.")
             return
         }
@@ -3710,7 +3710,7 @@ struct EnvironmentVariablesView: View {
 
     private func openSuperwallTemplatesDashboard() {
         guard let url = linkedSuperwallTemplatesDashboardURL,
-              NSWorkspace.shared.open(url) else {
+              NSWorkspace.shared.openIfSafeWebURL(url) else {
             setSuperwallStatus(error: "Link a Superwall application first.")
             return
         }
@@ -3723,7 +3723,7 @@ struct EnvironmentVariablesView: View {
         guard let url = URL(string: trimmed),
               let host = url.host?.lowercased(),
               host.contains("superwall.com"),
-              NSWorkspace.shared.open(url) else {
+              NSWorkspace.shared.openIfSafeWebURL(url) else {
             setSuperwallStatus(error: "Enter a valid public Superwall paywall share link first.")
             return
         }

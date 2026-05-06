@@ -770,7 +770,7 @@ final class BillingViewModel {
         guard let url = URL(string: rawURL) else {
             throw APIError.invalidURL
         }
-        let opened = NSWorkspace.shared.open(url)
+        let opened = NSWorkspace.shared.openIfSafeWebURL(url)
         if !opened {
             throw APIError.invalidResponse
         }
