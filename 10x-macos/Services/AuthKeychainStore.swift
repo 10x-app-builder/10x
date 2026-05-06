@@ -172,6 +172,19 @@ struct AuthTokenStore: Sendable {
     }
 
     nonisolated func string(for key: String, allowUserInteraction: Bool = true) -> String? {
+        // SECURITY: Do not silently migrate values from UserDefaults into Keychain.
+        //
+        // Without App Sandbox the bundle's UserDefaults plist
+        // (~/Library/Preferences/<bundleid>.plist) is writable by any process
+        // running as the same user. The previous implementation read any
+        // legacy value from UserDefaults and unconditionally promoted it into
+        // Keychain as the session token, creating a session-fixation primitive
+        // (an attacker drops a chosen token into the plist; next launch adopts
+        // it as authenticated and durably installs it).
+        //
+        // Still scrub any leftover legacy value from UserDefaults so an
+        // attacker can't trigger the migration by clearing the Keychain entry —
+        // legacy values are treated as untrusted noise from now on.
         if let stored = AuthKeychainStore.string(
             for: key,
             service: service,
@@ -181,24 +194,18 @@ struct AuthTokenStore: Sendable {
             return stored
         }
 
-        guard let legacy = defaults.string(forKey: key), !legacy.isEmpty else {
-            return nil
+        if defaults.object(forKey: key) != nil {
+            defaults.removeObject(forKey: key)
         }
-
-        AuthKeychainStore.set(legacy, for: key, service: service)
-        defaults.removeObject(forKey: key)
-        return legacy
+        return nil
     }
 
     nonisolated func hasValue(for key: String, allowUserInteraction: Bool = true) -> Bool {
-        if AuthKeychainStore.containsValue(
+        AuthKeychainStore.containsValue(
             for: key,
             service: service,
             allowUserInteraction: allowUserInteraction
-        ) {
-            return true
-        }
-        return defaults.string(forKey: key)?.isEmpty == false
+        )
     }
 
     nonisolated func set(_ value: String?, for key: String) {
@@ -244,18 +251,19 @@ struct KeychainAuthLocalStorage: AuthLocalStorage, Sendable {
     }
 
     nonisolated func retrieve(key: String) throws -> Data? {
+        // SECURITY: same rationale as AuthTokenStore.string — UserDefaults is
+        // writable by sibling processes without App Sandbox, so silently
+        // migrating into Keychain creates a session-fixation primitive.
+        // Scrub the legacy value but never adopt it.
         if let stored = AuthKeychainStore.data(for: key, service: service) {
             defaults.removeObject(forKey: namespacedKey(for: key))
             return stored
         }
 
-        guard let legacy = defaults.data(forKey: namespacedKey(for: key)) else {
-            return nil
+        if defaults.object(forKey: namespacedKey(for: key)) != nil {
+            defaults.removeObject(forKey: namespacedKey(for: key))
         }
-
-        AuthKeychainStore.set(legacy, for: key, service: service)
-        defaults.removeObject(forKey: namespacedKey(for: key))
-        return legacy
+        return nil
     }
 
     nonisolated func remove(key: String) throws {
