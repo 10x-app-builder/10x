@@ -1,5 +1,6 @@
 import Foundation
 import AppKit
+import CryptoKit
 
 struct CompileResult: Sendable {
     let success: Bool
@@ -645,6 +646,35 @@ actor XcodePreviewService {
         CoordinatedFileWriter.write(guide.markdown, to: guideURL)
     }
 
+    /// Verify the bundled xcodegen Mach-O against the pinned SHA-256 in
+    /// `xcodegen.sha256`. The binary is adhoc-signed (no Developer ID),
+    /// so without this check, a swap-and-commit attack against the
+    /// repository would land unnoticed and yield arbitrary code execution
+    /// during project generation.
+    fileprivate static func verifyXcodeGenIntegrity(at url: URL, in bundle: Bundle) throws {
+        guard let pinURL = bundle.url(forResource: "xcodegen", withExtension: "sha256") else {
+            throw XcodeGenError.integrityPinMissing
+        }
+        let pinContents = try String(contentsOf: pinURL, encoding: .utf8)
+        // Accept either bare-hash or `<hash>  filename` shasum-style format.
+        let expected = pinContents
+            .split(whereSeparator: { $0.isWhitespace })
+            .first
+            .map(String.init)?
+            .lowercased() ?? ""
+        guard expected.count == 64 else {
+            throw XcodeGenError.integrityPinMissing
+        }
+
+        let data = try Data(contentsOf: url, options: .mappedIfSafe)
+        let digest = SHA256.hash(data: data)
+        let actual = digest.map { String(format: "%02x", $0) }.joined()
+
+        guard actual == expected else {
+            throw XcodeGenError.integrityCheckFailed(expected: expected, actual: actual)
+        }
+    }
+
     /// Generate a proper .xcodeproj using the bundled XcodeGen binary.
     private func generateXcodeProject(
         iosDir: URL,
@@ -675,6 +705,13 @@ actor XcodePreviewService {
         guard let xcodegen = resourceBundle.url(forResource: "xcodegen", withExtension: nil) else {
             throw XcodeGenError.binaryNotFound
         }
+
+        // SECURITY: verify the bundled xcodegen Mach-O against a pinned
+        // SHA-256 before invoking it. The binary is adhoc-signed (no
+        // Developer ID), so a malicious contributor can otherwise swap it
+        // with an opaque diff and the change would land unnoticed. The
+        // pinned hash lives next to the binary as `xcodegen.sha256`.
+        try Self.verifyXcodeGenIntegrity(at: xcodegen, in: resourceBundle)
 
         let process = Process()
         process.executableURL = xcodegen
@@ -1607,12 +1644,18 @@ private struct SwiftPackageDependency {
 
 enum XcodeGenError: LocalizedError {
     case binaryNotFound
+    case integrityCheckFailed(expected: String, actual: String)
+    case integrityPinMissing
     case generationFailed(String)
 
     var errorDescription: String? {
         switch self {
         case .binaryNotFound:
             return "Bundled xcodegen binary not found in app bundle"
+        case .integrityCheckFailed(let expected, let actual):
+            return "Bundled xcodegen failed integrity check (expected \(expected), got \(actual)). Refusing to execute."
+        case .integrityPinMissing:
+            return "Bundled xcodegen.sha256 pin is missing. Refusing to execute."
         case .generationFailed(let output):
             return "XcodeGen failed: \(output)"
         }

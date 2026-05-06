@@ -62,6 +62,7 @@ let package = Package(
             ],
             resources: [
                 .copy("10x-macos/Resources/xcodegen"),
+                .copy("10x-macos/Resources/xcodegen.sha256"),
             ],
             swiftSettings: [
                 .unsafeFlags(["-enable-bare-slash-regex", "-enable-testing"]),
