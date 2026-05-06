@@ -1234,16 +1234,35 @@ actor ToolExecutor {
     private func resolvedWorkspaceFileURL(for path: String) -> URL? {
         let trimmed = path.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return nil }
+        // NUL bytes are never valid in a project path and confuse C-string APIs.
+        guard !trimmed.contains("\0") else { return nil }
 
+        // .standardizedFileURL is purely lexical (it only collapses `.` / `..`);
+        // without symlink resolution, a workspace symlink pointing outside the
+        // project dir is followed at I/O time and becomes an exfil/overwrite
+        // primitive. Resolve symlinks on both sides before comparing.
         let candidate = sourcesDir
             .appendingPathComponent(trimmed)
-            .standardizedFileURL
-        let root = sourcesDir.standardizedFileURL
+            .resolvingSymlinksInPath()
+        let root = sourcesDir.resolvingSymlinksInPath()
         let rootPath = root.path
         let candidatePath = candidate.path
 
         guard candidatePath == rootPath || candidatePath.hasPrefix(rootPath + "/") else {
             return nil
+        }
+
+        // Defense-in-depth: refuse if any ancestor on the lexical path is a
+        // symlink, even one whose resolved target is still inside `sourcesDir`.
+        let lexical = sourcesDir.appendingPathComponent(trimmed).standardizedFileURL
+        var probe = lexical
+        while probe.path.count > sourcesDir.standardizedFileURL.path.count {
+            probe.deleteLastPathComponent()
+            var isLink: AnyObject?
+            if (try? (probe as NSURL).getResourceValue(&isLink, forKey: .isSymbolicLinkKey)) != nil,
+               (isLink as? Bool) == true {
+                return nil
+            }
         }
 
         let relativeComponents = candidate.pathComponents.dropFirst(root.pathComponents.count)
