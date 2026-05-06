@@ -188,6 +188,14 @@ actor APIClient {
         guard let url = URL(string: baseURL + endpoint) else {
             throw APIError.invalidURL
         }
+        // Refuse to issue authenticated-shape requests without a token. The
+        // server is the real authz gate, but failing fast here surfaces a
+        // clear error instead of an opaque 401, and prevents accidentally
+        // sending requests as anonymous when the caller intended to be
+        // authenticated.
+        guard let accessToken, !accessToken.isEmpty else {
+            throw APIError.unauthorized
+        }
         var request = URLRequest(url: url)
         request.httpMethod = method
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
@@ -201,9 +209,7 @@ actor APIClient {
             "10x-macos/\(Config.appVersion) (\(Config.appBuild))",
             forHTTPHeaderField: "User-Agent"
         )
-        if let accessToken, !accessToken.isEmpty {
-            request.setValue("Bearer \(accessToken)", forHTTPHeaderField: "Authorization")
-        }
+        request.setValue("Bearer \(accessToken)", forHTTPHeaderField: "Authorization")
         return request
     }
 
