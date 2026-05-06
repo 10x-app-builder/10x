@@ -85,8 +85,17 @@ final class AuthManager {
         if let saved = authTokenStore.string(for: tokenKey, allowUserInteraction: false), !saved.isEmpty {
             accessToken = saved
             refreshToken = authTokenStore.string(for: refreshTokenKey, allowUserInteraction: false)
-            userId = UserDefaults.standard.string(forKey: userIdKey)
-            userEmail = UserDefaults.standard.string(forKey: userEmailKey)
+            // SECURITY: read userId/email from Keychain instead of
+            // UserDefaults. UserDefaults is writable by sibling processes
+            // without App Sandbox; not a credential by itself, but a
+            // sibling process can otherwise rewrite the displayed user
+            // identity to confuse the UI.
+            userId = authTokenStore.string(for: userIdKey, allowUserInteraction: false)
+            userEmail = authTokenStore.string(for: userEmailKey, allowUserInteraction: false)
+            // Best-effort scrub of any legacy UserDefaults values from
+            // pre-Keychain builds.
+            UserDefaults.standard.removeObject(forKey: userIdKey)
+            UserDefaults.standard.removeObject(forKey: userEmailKey)
             isAuthenticated = true
             isCheckingAuth = true
 
@@ -441,8 +450,10 @@ final class AuthManager {
                 let email = json["email"] as? String
                 userId = id
                 userEmail = email
-                if let id { UserDefaults.standard.set(id, forKey: userIdKey) }
-                if let email { UserDefaults.standard.set(email, forKey: userEmailKey) }
+                if let id { authTokenStore.set(id, for: userIdKey) }
+                if let email { authTokenStore.set(email, for: userEmailKey) }
+                UserDefaults.standard.removeObject(forKey: userIdKey)
+                UserDefaults.standard.removeObject(forKey: userEmailKey)
             }
         } catch {
             print("[Auth] Failed to fetch user: \(error)")
@@ -474,16 +485,21 @@ final class AuthManager {
 
         authTokenStore.set(accessToken, for: tokenKey)
         authTokenStore.set(refreshToken, for: refreshTokenKey)
+        // Persist the user identity in Keychain alongside the token rather
+        // than UserDefaults, which is writable by sibling processes when
+        // the App Sandbox is off.
         if let userId, !userId.isEmpty {
-            UserDefaults.standard.set(userId, forKey: userIdKey)
+            authTokenStore.set(userId, for: userIdKey)
         } else {
-            UserDefaults.standard.removeObject(forKey: userIdKey)
+            authTokenStore.set(nil, for: userIdKey)
         }
         if let userEmail, !userEmail.isEmpty {
-            UserDefaults.standard.set(userEmail, forKey: userEmailKey)
+            authTokenStore.set(userEmail, for: userEmailKey)
         } else {
-            UserDefaults.standard.removeObject(forKey: userEmailKey)
+            authTokenStore.set(nil, for: userEmailKey)
         }
+        UserDefaults.standard.removeObject(forKey: userIdKey)
+        UserDefaults.standard.removeObject(forKey: userEmailKey)
 
         if syncToSupabase {
             await syncSessionToSupabaseSDK(
@@ -785,6 +801,8 @@ final class AuthManager {
 
         authTokenStore.remove(tokenKey)
         authTokenStore.remove(refreshTokenKey)
+        authTokenStore.remove(userIdKey)
+        authTokenStore.remove(userEmailKey)
         UserDefaults.standard.removeObject(forKey: userIdKey)
         UserDefaults.standard.removeObject(forKey: userEmailKey)
     }
