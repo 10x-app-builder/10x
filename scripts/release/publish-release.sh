@@ -284,13 +284,20 @@ prepare_release_notes_source() {
     build_label="$APP_VERSION Beta $APP_BUILD"
   fi
 
+  # SECURITY: HTML-escape every dynamic value. A tagged release whose
+  # version string contains HTML/JS would otherwise XSS the release page.
+  esc_app_name="$(escape_html "$APP_NAME")"
+  esc_build_label="$(escape_html "$build_label")"
+  esc_published="$(escape_html "$published_at_human")"
+  esc_source_path="$(escape_html "$release_notes_source")"
+
   cat > "$release_notes_source" <<EOF
 <!doctype html>
 <html lang="en">
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>${APP_NAME} ${build_label}</title>
+    <title>${esc_app_name} ${esc_build_label}</title>
     <style>
       body {
         font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
@@ -318,13 +325,25 @@ prepare_release_notes_source() {
   </head>
   <body>
     <main>
-      <h1>${APP_NAME} ${build_label}</h1>
-      <p>Published ${published_at_human} UTC.</p>
-      <p>This is a placeholder release note. Replace <code>${release_notes_source}</code> before publishing externally if you want richer notes.</p>
+      <h1>${esc_app_name} ${esc_build_label}</h1>
+      <p>Published ${esc_published} UTC.</p>
+      <p>This is a placeholder release note. Replace <code>${esc_source_path}</code> before publishing externally if you want richer notes.</p>
     </main>
   </body>
 </html>
 EOF
+}
+
+# escape_html: replaces &, <, >, ", ' with their HTML entity references.
+# Used for every dynamic value interpolated into HTML output.
+escape_html() {
+  local value="$1"
+  value="${value//&/&amp;}"
+  value="${value//</&lt;}"
+  value="${value//>/&gt;}"
+  value="${value//\"/&quot;}"
+  value="${value//\'/&#x27;}"
+  printf '%s' "$value"
 }
 
 write_channel_manifest() {
