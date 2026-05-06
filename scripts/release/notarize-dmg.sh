@@ -15,6 +15,16 @@ require_env DEV_ID_APP_CERT_NAME
 
 [[ -f "$DMG_PATH" ]] || fail "DMG not found at $DMG_PATH. Run create-dmg.sh first."
 
+# SECURITY: verify the DMG bytes match the hash pinned by create-dmg.sh.
+# notarytool only attests to bytes-at-submission; tampering between create
+# and submit would otherwise be undetected.
+dmg_pin="$DMG_PATH.sha256"
+if [[ ! -f "$dmg_pin" ]]; then
+  fail "DMG hash pin not found at $dmg_pin. Re-run create-dmg.sh; it must produce the .sha256 alongside the DMG."
+fi
+( cd "$(dirname "$DMG_PATH")" && shasum -a 256 -c "$(basename "$dmg_pin")" >/dev/null ) \
+  || fail "DMG integrity check failed against $dmg_pin — refusing to sign/notarize."
+
 build_codesign_keychain_args
 
 log "Signing DMG with Developer ID identity"

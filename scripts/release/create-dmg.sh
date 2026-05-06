@@ -171,4 +171,12 @@ hdiutil convert \
 
 rm -f "$temp_dmg"
 
+# SECURITY: pin the DMG bytes immediately after creation so notarize-dmg.sh
+# can verify the artifact wasn't swapped between create and notarize.
+# notarytool only attests to bytes-at-submission, so a CI step compromise
+# (or a misordered pipeline) between create and submit would otherwise be
+# undetected.
+( cd "$(dirname "$DMG_PATH")" && shasum -a 256 "$(basename "$DMG_PATH")" > "$(basename "$DMG_PATH").sha256" )
+log "DMG hash pinned at $DMG_PATH.sha256"
+
 log "DMG ready at $DMG_PATH"
