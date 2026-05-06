@@ -378,7 +378,15 @@ actor ToolExecutor {
     private func executeRunCommand(_ input: [String: Any]) async -> ToolResult {
         let command = input["command"] as? String ?? ""
 
-        // Block dangerous commands
+        // Block dangerous commands. NOTE: this denylist is best-effort and
+        // trivially bypassable. The real security boundary should be the
+        // approval gate (see issue #2): every run_command invocation needs
+        // an explicit user approval through approvalRequiredResult / the
+        // IntegrationApprovalRequest event before execution. Wiring that in
+        // is a larger change and lands in a follow-up; this commit closes
+        // the easier of the two leak vectors — environment inheritance —
+        // so a model-controlled command at least cannot exfiltrate secrets
+        // that happen to live in the developer's shell environment.
         let blocked = ["rm -rf /", "sudo", "mkfs", "dd if=", ":(){"]
         let cmdLower = command.lowercased()
         for b in blocked {
@@ -391,7 +399,23 @@ actor ToolExecutor {
         process.executableURL = URL(fileURLWithPath: "/bin/zsh")
         process.arguments = ["-c", command]
         process.currentDirectoryURL = sourcesDir
-        process.environment = ProcessInfo.processInfo.environment.merging(environmentVariables) { _, new in new }
+        // SECURITY: Replace the parent-environment merge with a minimal
+        // allowlist so model-issued commands cannot exfiltrate secrets that
+        // happen to live in the developer's shell environment
+        // ($OPENAI_API_KEY, $GITHUB_TOKEN, $AWS_*, etc.). Project-scoped
+        // variables are still forwarded via environmentVariables.
+        let parent = ProcessInfo.processInfo.environment
+        var baseEnv: [String: String] = [
+            "PATH": parent["PATH"] ?? "/usr/bin:/bin:/usr/sbin:/sbin",
+            "HOME": parent["HOME"] ?? NSHomeDirectory(),
+            "USER": parent["USER"] ?? NSUserName(),
+            "LOGNAME": parent["LOGNAME"] ?? NSUserName(),
+            "TMPDIR": parent["TMPDIR"] ?? NSTemporaryDirectory(),
+            "LANG": parent["LANG"] ?? "en_US.UTF-8",
+            "LC_ALL": parent["LC_ALL"] ?? "en_US.UTF-8",
+        ]
+        if let shell = parent["SHELL"] { baseEnv["SHELL"] = shell }
+        process.environment = baseEnv.merging(environmentVariables) { _, new in new }
 
         let stdout = Pipe()
         let stderr = Pipe()
