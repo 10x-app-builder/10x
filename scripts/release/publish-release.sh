@@ -513,14 +513,30 @@ if sparkle_bin_dir=$(maybe_find_sparkle_bin_dir); then
 fi
 
 enclosure_signature=""
+sparkle_private_key_file=""
+# SECURITY: when SPARKLE_PRIVATE_KEY_BASE64 is provided, write the decoded
+# key to a mktemp'd file outside $RELEASE_DIR (so it isn't picked up by any
+# artifact-archive step) and ensure it is shredded on every exit path.
+cleanup_sparkle_key() {
+  if [[ -n "$sparkle_private_key_file" && -f "$sparkle_private_key_file" ]]; then
+    if command -v shred >/dev/null 2>&1; then
+      shred -u "$sparkle_private_key_file" >/dev/null 2>&1 || rm -f "$sparkle_private_key_file"
+    else
+      rm -f "$sparkle_private_key_file"
+    fi
+    sparkle_private_key_file=""
+  fi
+}
+trap cleanup_sparkle_key EXIT INT TERM HUP
+
 if [[ -n "$sign_update" ]]; then
   sign_update_args=(--account "$SPARKLE_KEYCHAIN_ACCOUNT")
   if [[ -n "${SPARKLE_PRIVATE_KEY_FILE:-}" ]]; then
     sign_update_args=(--ed-key-file "$SPARKLE_PRIVATE_KEY_FILE")
   elif [[ -n "${SPARKLE_PRIVATE_KEY_BASE64:-}" ]]; then
-    sparkle_private_key_file="$RELEASE_DIR/sparkle_private_key.txt"
-    printf '%s' "$SPARKLE_PRIVATE_KEY_BASE64" > "$sparkle_private_key_file"
+    sparkle_private_key_file="$(mktemp -t sparkle_private_key.XXXXXX)"
     chmod 600 "$sparkle_private_key_file"
+    printf '%s' "$SPARKLE_PRIVATE_KEY_BASE64" > "$sparkle_private_key_file"
     sign_update_args=(--ed-key-file "$sparkle_private_key_file")
   fi
 
@@ -529,6 +545,7 @@ if [[ -n "$sign_update" ]]; then
     enclosure_signature="${BASH_REMATCH[1]}"
   fi
 fi
+cleanup_sparkle_key
 
 release_item_title="$APP_NAME $APP_VERSION"
 if [[ "$RELEASE_CHANNEL" == "beta" ]]; then
