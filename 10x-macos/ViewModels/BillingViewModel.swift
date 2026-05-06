@@ -24,6 +24,46 @@ final class BillingDeepLinkStore {
     }
 }
 
+/// Outstanding nonces issued when the user clicks "Subscribe" / "Buy".
+/// Required on every `app.10x.macos://billing/return` callback so an
+/// external website can't drive the user's billing flow with an
+/// attacker-chosen `session_id`. The corresponding nonce is passed to the
+/// backend as Stripe's `client_reference_id` (or equivalent) and echoed
+/// back in the return URL.
+@MainActor
+final class BillingDeepLinkNonceStore {
+    static let shared = BillingDeepLinkNonceStore()
+
+    private var outstanding: Set<String> = []
+
+    /// Issue a new nonce; caller forwards it to the backend's checkout
+    /// session creation as `client_reference_id`.
+    func issue() -> String {
+        var bytes = [UInt8](repeating: 0, count: 16)
+        let status = SecRandomCopyBytes(kSecRandomDefault, bytes.count, &bytes)
+        let nonce: String
+        if status == errSecSuccess {
+            nonce = bytes.map { String(format: "%02x", $0) }.joined()
+        } else {
+            nonce = UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased()
+        }
+        outstanding.insert(nonce)
+        return nonce
+    }
+
+    /// One-shot validation. Returns true and removes the nonce if it was
+    /// outstanding; returns false otherwise.
+    func consume(_ nonce: String) -> Bool {
+        outstanding.remove(nonce) != nil
+    }
+
+    /// Drop all outstanding nonces — call on sign-out so cross-account
+    /// reuse can never happen.
+    func clear() {
+        outstanding.removeAll()
+    }
+}
+
 enum BillingStatusKind {
     case info
     case success
@@ -552,6 +592,19 @@ final class BillingViewModel {
 
         let components = URLComponents(url: url, resolvingAgainstBaseURL: false)
         let queryItems = Dictionary(uniqueKeysWithValues: (components?.queryItems ?? []).map { ($0.name, $0.value ?? "") })
+
+        // SECURITY: refuse callbacks that don't carry a previously-issued
+        // one-time nonce. URL-scheme registration is global; without this
+        // gate, any website can drive the user's billing flow with an
+        // attacker-chosen session_id. The nonce is issued by
+        // BillingDeepLinkNonceStore.shared.issue() at checkout-start time
+        // and passed to the backend as client_reference_id; the backend
+        // echoes it back in the return URL.
+        guard let nonce = queryItems["nonce"], BillingDeepLinkNonceStore.shared.consume(nonce) else {
+            setStatus("Billing callback rejected (invalid or missing nonce). If you just completed checkout, please refresh manually.", kind: .error)
+            return
+        }
+
         let source = queryItems["source"] ?? "checkout"
         let status = queryItems["status"] ?? "success"
         let action = queryItems["action"] ?? "subscription"
