@@ -1490,7 +1490,37 @@ actor XcodePreviewService {
     }
 
     private static func yamlSingleQuoted(_ value: String) -> String {
-        "'" + value.replacingOccurrences(of: "'", with: "''") + "'"
+        // SECURITY: even with proper single-quote escaping, control bytes,
+        // line breaks, NUL, or unbalanced multi-byte sequences in a
+        // model-supplied identifier can produce malformed YAML that
+        // xcodegen interprets differently than intended. Strip any
+        // non-printable / line-break characters before quoting.
+        let sanitized = value.unicodeScalars
+            .filter { scalar in
+                let value = scalar.value
+                // Allow printable ASCII and common Unicode letters/digits.
+                // Reject NUL, control bytes, and line/paragraph separators.
+                if value < 0x20 || value == 0x7F { return false }
+                if value == 0x2028 || value == 0x2029 { return false } // LSEP / PSEP
+                return true
+            }
+        return "'" + String(String.UnicodeScalarView(sanitized))
+            .replacingOccurrences(of: "'", with: "''") + "'"
+    }
+
+    /// Validate a project display name supplied by the model. Reject names
+    /// that contain control characters or are unreasonably long; fall back
+    /// to a safe default if invalid. This is defense-in-depth on top of
+    /// `yamlSingleQuoted` — display names also flow into Info.plist and
+    /// xcodebuild scheme names where structural surprises are unwelcome.
+    static func validatedDisplayName(_ value: String, fallback: String = "App") -> String {
+        let pattern = #"^[A-Za-z0-9 \-_.'()]{1,64}$"#
+        return value.range(of: pattern, options: .regularExpression) != nil ? value : fallback
+    }
+
+    static func validatedBundleIdentifier(_ value: String, fallback: String = "com.example.app") -> String {
+        let pattern = #"^[A-Za-z0-9.\-]{1,128}$"#
+        return value.range(of: pattern, options: .regularExpression) != nil ? value : fallback
     }
 
     private nonisolated static func requiredPackageDependencies(
