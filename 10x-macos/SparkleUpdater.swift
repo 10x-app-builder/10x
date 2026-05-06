@@ -91,12 +91,57 @@ final class SparkleUpdaterCoordinator: NSObject, SPUUpdaterDelegate, @preconcurr
         guard !hasActivated else { return }
         hasActivated = true
 
+        // SECURITY: refuse to start the updater if SUPublicEDKey is missing,
+        // empty, or still a build-variable placeholder. The integrity of
+        // every Sparkle update depends on this key being correctly embedded
+        // at build time. Crashing on launch is the right failure mode here:
+        // it makes a misconfigured release impossible to ship rather than
+        // silently shipping an app whose update channel is unsigned-friendly.
+        Self.assertSparklePublicKeyEmbedded()
+
         updaterController.startUpdater()
 
         guard updater.automaticallyChecksForUpdates else { return }
 
         launchProbeInProgress = true
         updater.checkForUpdateInformation()
+    }
+
+    /// Verify the SUPublicEDKey baked into Info.plist looks like a valid
+    /// 32-byte base64-encoded ed25519 public key.
+    private static func assertSparklePublicKeyEmbedded() {
+        guard let key = Bundle.main.infoDictionary?["SUPublicEDKey"] as? String else {
+            #if DEBUG
+            print("[Sparkle] SUPublicEDKey is missing — refusing to start updater.")
+            #else
+            preconditionFailure("SUPublicEDKey is missing from Info.plist. Update channel is unsigned-friendly. Refusing to launch.")
+            #endif
+            return
+        }
+        let trimmed = key.trimmingCharacters(in: .whitespacesAndNewlines)
+        // Reject empty strings and unsubstituted build-variable placeholders.
+        guard !trimmed.isEmpty, !trimmed.hasPrefix("$(") else {
+            #if DEBUG
+            print("[Sparkle] SUPublicEDKey is empty or a build-variable placeholder — refusing to start updater.")
+            #else
+            preconditionFailure("SUPublicEDKey is empty or a build-variable placeholder. Update channel is unsigned-friendly. Refusing to launch.")
+            #endif
+            return
+        }
+        // Sparkle's Ed25519 public key is 32 bytes, base64-encoded == 44 chars
+        // (ending in '='). Be lenient on padding but require a 32-byte payload.
+        let padded: String = {
+            let remainder = trimmed.count % 4
+            return remainder == 0 ? trimmed : trimmed + String(repeating: "=", count: 4 - remainder)
+        }()
+        guard let data = Data(base64Encoded: padded), data.count == 32 else {
+            #if DEBUG
+            print("[Sparkle] SUPublicEDKey is not a valid 32-byte base64 — refusing to start updater.")
+            #else
+            preconditionFailure("SUPublicEDKey is not a valid 32-byte base64 ed25519 public key. Refusing to launch.")
+            #endif
+            return
+        }
     }
 
     func checkForUpdates() {
