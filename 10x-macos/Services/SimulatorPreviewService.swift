@@ -608,9 +608,25 @@ actor SimulatorPreviewService {
             let process = Process()
             process.executableURL = URL(fileURLWithPath: "/usr/bin/xcrun")
             process.arguments = arguments
-            process.environment = ProcessInfo.processInfo.environment.merging(
-                ["DEVELOPER_DIR": developerDir].merging(environment) { _, new in new }
-            ) { _, new in new }
+            // SECURITY: Don't forward the parent process's full environment
+            // into xcodebuild / simctl. xcodebuild then exposes that env to
+            // every build phase it runs, which would leak any developer ENV
+            // secrets ($OPENAI_API_KEY, $GITHUB_TOKEN, $AWS_*, etc.) into
+            // user-build phases of generated apps. Build a minimal allowlist
+            // and let callers add what they need via the `environment:` param.
+            let parent = ProcessInfo.processInfo.environment
+            var baseEnv: [String: String] = [
+                "PATH": parent["PATH"] ?? "/usr/bin:/bin:/usr/sbin:/sbin",
+                "HOME": parent["HOME"] ?? NSHomeDirectory(),
+                "USER": parent["USER"] ?? NSUserName(),
+                "LOGNAME": parent["LOGNAME"] ?? NSUserName(),
+                "TMPDIR": parent["TMPDIR"] ?? NSTemporaryDirectory(),
+                "LANG": parent["LANG"] ?? "en_US.UTF-8",
+                "LC_ALL": parent["LC_ALL"] ?? "en_US.UTF-8",
+                "DEVELOPER_DIR": developerDir,
+            ]
+            if let shell = parent["SHELL"] { baseEnv["SHELL"] = shell }
+            process.environment = baseEnv.merging(environment) { _, new in new }
             process.standardInput = FileHandle.nullDevice
 
             let stdoutPipe = Pipe()
