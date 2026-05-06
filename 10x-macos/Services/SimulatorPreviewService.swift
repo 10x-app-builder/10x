@@ -175,6 +175,17 @@ actor SimulatorPreviewService {
         try await openSimulatorApp(for: device.udid)
     }
 
+    /// Defense-in-depth: refuse UDIDs that don't match the canonical
+    /// xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx hex shape (case-insensitive).
+    /// `simctl` arguments are passed as a Process arguments array (no shell
+    /// injection) but several downstream consumers — `open --args
+    /// -CurrentDeviceUDID`, log paths, etc. — still benefit from a strict
+    /// shape so the value can't surprise anyone.
+    private static func isValidUDID(_ udid: String) -> Bool {
+        let pattern = #"^[A-Fa-f0-9]{8}-[A-Fa-f0-9]{4}-[A-Fa-f0-9]{4}-[A-Fa-f0-9]{4}-[A-Fa-f0-9]{12}$"#
+        return udid.range(of: pattern, options: .regularExpression) != nil
+    }
+
     private func findPreferredSimulator() async throws -> SimulatorDevice {
         // List available simulators
         let result = try await xcrun(["simctl", "list", "devices", "available", "-j"])
@@ -191,6 +202,7 @@ actor SimulatorPreviewService {
                 deviceList.compactMap { device -> SimulatorDevice? in
                     guard let name = device["name"] as? String,
                           let udid = device["udid"] as? String,
+                          Self.isValidUDID(udid),
                           let isAvailable = device["isAvailable"] as? Bool,
                           let state = device["state"] as? String
                     else {
