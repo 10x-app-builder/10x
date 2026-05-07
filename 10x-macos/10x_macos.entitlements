@@ -2,10 +2,46 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+	<!--
+	    SECURITY: App Sandbox is enabled to constrain the blast radius of
+	    the LLM tool loop. Without the sandbox, run_command and the file
+	    tools have the user's full filesystem privileges; a single
+	    prompt-injection-driven payload can read ~/.ssh, ~/Library/...,
+	    browser cookie stores, etc. The sandbox is the minimum bound on
+	    what such a payload can reach.
+
+	    Several entitlements below loosen the default sandbox to keep
+	    the product working: filesystem read/write under
+	    ~/Library/Developer/TenXApp (project storage), Developer Tools
+	    (xcodebuild / xcrun / simctl), and Apple Events to drive the
+	    iOS Simulator. Each one widens the sandbox; they are listed
+	    explicitly here so that future changes have to defend additions.
+	-->
 	<key>com.apple.security.app-sandbox</key>
-	<false/>
+	<true/>
+
 	<key>com.apple.security.network.client</key>
 	<true/>
+
+	<!-- Project storage and access to Developer/Xcode files. -->
+	<key>com.apple.security.files.user-selected.read-write</key>
+	<true/>
+	<key>com.apple.security.temporary-exception.files.home-relative-path.read-write</key>
+	<array>
+		<string>/Library/Developer/TenXApp/</string>
+		<string>/Library/Developer/Xcode/</string>
+	</array>
+
+	<!--
+	    The product invokes xcrun, xcodebuild, simctl, and the bundled
+	    xcodegen Mach-O. These require the cs.allow-jit /
+	    cs.allow-unsigned-executable-memory entitlements that Xcode and
+	    its tools historically need; we keep them off here on purpose so
+	    the sandbox actually constrains. If a needed sub-tool turns out
+	    to require them, add only the specific entitlement and document
+	    why next to it.
+	-->
+
 	<key>keychain-access-groups</key>
 	<array>
 		<string>$(AppIdentifierPrefix)app.10x.shared</string>

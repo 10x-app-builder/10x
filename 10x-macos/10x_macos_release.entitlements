@@ -2,9 +2,29 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+	<!--
+	    SECURITY: App Sandbox is enabled to constrain the blast radius of
+	    the LLM tool loop. Mirror of 10x_macos.entitlements; keep the two
+	    in sync. See the comment block in the dev entitlements file for
+	    the rationale on each loosened entitlement.
+	-->
 	<key>com.apple.security.app-sandbox</key>
-	<false/>
+	<true/>
+
 	<key>com.apple.security.network.client</key>
 	<true/>
+
+	<key>com.apple.security.files.user-selected.read-write</key>
+	<true/>
+	<key>com.apple.security.temporary-exception.files.home-relative-path.read-write</key>
+	<array>
+		<string>/Library/Developer/TenXApp/</string>
+		<string>/Library/Developer/Xcode/</string>
+	</array>
+
+	<key>keychain-access-groups</key>
+	<array>
+		<string>$(AppIdentifierPrefix)app.10x.shared</string>
+	</array>
 </dict>
 </plist>
