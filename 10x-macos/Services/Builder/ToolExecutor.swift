@@ -17,6 +17,36 @@ actor ToolExecutor {
         "tenx",
     ]
 
+    /// Files at the workspace root that the model must not be able to write
+    /// or modify. Each of these — when picked up by xcodebuild, swift-build,
+    /// or another build tool that may run on the host — can result in
+    /// arbitrary host code execution. The denylist is structurally narrower
+    /// than a positive allowlist (which is the longer-term direction —
+    /// see issue #5) but closes the most exploitable extensions today.
+    private let blockedWorkspaceRootFileNames: Set<String> = [
+        "Package.swift",          // SwiftPM build settings are Turing-complete
+        "Package.resolved",
+        "Podfile",
+        "Podfile.lock",
+        "Brewfile",
+        "Makefile",
+        "GNUmakefile",
+        "Rakefile",
+        "Gemfile",
+        ".swiftpm",
+        ".npmrc",
+        ".yarnrc",
+    ]
+    private let blockedWorkspaceFileSuffixes: [String] = [
+        ".sh",                   // shell scripts ranked anywhere under workspaceRoot
+        ".bash",
+        ".zsh",
+        ".command",              // executes when double-clicked / opened
+        ".terminal",             // executes Terminal command set
+        ".xcconfig",             // controls xcodebuild settings
+        ".entitlements",         // controls codesign capabilities
+    ]
+
     /// The editable workspace root for this session.
     let workspaceRoot: URL
 
@@ -1219,6 +1249,20 @@ actor ToolExecutor {
         let relativeComponents = candidate.pathComponents.dropFirst(root.pathComponents.count)
         guard !relativeComponents.contains(where: { blockedWorkspacePathComponents.contains($0) }) else {
             return nil
+        }
+
+        // SECURITY: refuse known-dangerous workspace files. The model could
+        // otherwise drop a Package.swift / Makefile / *.sh / *.xcconfig
+        // that the host then executes during a subsequent build step.
+        if let last = relativeComponents.last {
+            if blockedWorkspaceRootFileNames.contains(last) {
+                return nil
+            }
+            for suffix in blockedWorkspaceFileSuffixes {
+                if last.hasSuffix(suffix) {
+                    return nil
+                }
+            }
         }
 
         return candidate
