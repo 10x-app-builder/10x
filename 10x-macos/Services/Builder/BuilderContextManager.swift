@@ -238,7 +238,7 @@ final class BuilderContextManager {
         }
 
         var exactTokens: Int?
-        if approximateTokens >= exactCountTriggerTokens {
+        if shouldUseExactTokenCount(approximateTokens) {
             exactTokens = await countTokens(
                 system: system,
                 messages: assembled,
@@ -324,7 +324,7 @@ final class BuilderContextManager {
             requestOptions: requestOptions,
             maxTokens: maxTokens
         )
-        let exactBefore = approximateBefore >= exactCountTriggerTokens
+        let exactBefore = shouldUseExactTokenCount(approximateBefore)
             ? await countTokens(
                 system: system,
                 messages: messages,
@@ -391,7 +391,7 @@ final class BuilderContextManager {
             }
         }
 
-        var exactAfter = approximateAfter >= exactCountTriggerTokens
+        var exactAfter = shouldUseExactTokenCount(approximateAfter)
             ? await countTokens(
                 system: system,
                 messages: workingMessages,
@@ -425,7 +425,7 @@ final class BuilderContextManager {
                 if !appliedStrategies.contains("exact_budget_trim") {
                     appliedStrategies.append("exact_budget_trim")
                 }
-                exactAfter = approximateAfter >= exactCountTriggerTokens
+                exactAfter = shouldUseExactTokenCount(approximateAfter)
                     ? await countTokens(
                         system: system,
                         messages: workingMessages,
@@ -977,6 +977,10 @@ final class BuilderContextManager {
             print("[10x] Token count failed: \(error.localizedDescription)")
             return nil
         }
+    }
+
+    private func shouldUseExactTokenCount(_ approximateTokens: Int) -> Bool {
+        approximateTokens >= exactCountTriggerTokens && !Config.useCodexOAuthGeneration
     }
 
     private func extractArtifacts(from timeline: [BuilderChatTimelineItem]) -> [BuilderContextArtifact] {

@@ -217,7 +217,10 @@ struct ContentView: View {
                 restoreTabs(accessToken: token)
             }
 
-            if let pendingBillingURL = BillingDeepLinkStore.shared.consume() {
+            if !Config.requiresSignIn {
+                _ = BillingDeepLinkStore.shared.consume()
+                billingViewModel.clear()
+            } else if let pendingBillingURL = BillingDeepLinkStore.shared.consume() {
                 openAccountTab(select: .billing)
                 await billingViewModel.handleDeepLink(pendingBillingURL, accessToken: token)
             } else {
@@ -242,12 +245,17 @@ struct ContentView: View {
             openAccountTab(select: .billing)
             BillingDeepLinkStore.shared.save(url)
             Task {
+                guard Config.requiresSignIn else {
+                    _ = BillingDeepLinkStore.shared.consume()
+                    return
+                }
                 guard let token = await auth.validAccessToken() else { return }
                 guard let pendingBillingURL = BillingDeepLinkStore.shared.consume() else { return }
                 await billingViewModel.handleDeepLink(pendingBillingURL, accessToken: token)
             }
         }
         .onReceive(NotificationCenter.default.publisher(for: .tenxOpenBillingCatalog)) { _ in
+            guard Config.requiresSignIn else { return }
             openAccountTab(select: .billing)
             billingViewModel.presentCatalog()
         }
@@ -262,6 +270,7 @@ struct ContentView: View {
         vm.projects = homeViewModel.projects
         vm.archivedProjects = homeViewModel.archivedProjects
         vm.billingRefreshHandler = { [billingViewModel, auth] captureDelta in
+            guard Config.requiresSignIn else { return }
             guard let token = await auth.validAccessToken() else { return }
             await billingViewModel.refresh(accessToken: token, captureDelta: captureDelta)
         }

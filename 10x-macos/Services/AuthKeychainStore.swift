@@ -24,8 +24,8 @@ enum AuthKeychainStore {
             switch status {
             case errSecSuccess:
                 guard let data = result as? Data else { return nil }
-                if index > 0 {
-                    set(data, for: key, service: service)
+                if index > 0, allowUserInteraction {
+                    set(data, for: key, service: service, allowUserInteraction: allowUserInteraction)
                 }
                 return data
             case errSecItemNotFound:
@@ -84,16 +84,24 @@ enum AuthKeychainStore {
         return false
     }
 
-    nonisolated static func set(_ value: Data, for key: String, service: String = defaultService) {
+    nonisolated static func set(
+        _ value: Data,
+        for key: String,
+        service: String = defaultService,
+        allowUserInteraction: Bool = false
+    ) {
         guard !key.isEmpty else { return }
 
         let query = queryVariants(key: key, service: service)[0]
+        var updateQuery = query
+        applyInteractionPolicy(&updateQuery, allowUserInteraction: allowUserInteraction)
+
         let attributes: [String: Any] = [
             kSecAttrLabel as String: "10x \(key)",
             kSecValueData as String: value,
         ]
 
-        let updateStatus = SecItemUpdate(query as CFDictionary, attributes as CFDictionary)
+        let updateStatus = SecItemUpdate(updateQuery as CFDictionary, attributes as CFDictionary)
         if updateStatus == errSecSuccess {
             return
         }
@@ -114,15 +122,27 @@ enum AuthKeychainStore {
         }
     }
 
-    nonisolated static func set(_ value: String, for key: String, service: String = defaultService) {
+    nonisolated static func set(
+        _ value: String,
+        for key: String,
+        service: String = defaultService,
+        allowUserInteraction: Bool = false
+    ) {
         guard let data = value.data(using: .utf8) else { return }
-        set(data, for: key, service: service)
+        set(data, for: key, service: service, allowUserInteraction: allowUserInteraction)
     }
 
-    nonisolated static func removeValue(for key: String, service: String = defaultService) {
+    nonisolated static func removeValue(
+        for key: String,
+        service: String = defaultService,
+        allowUserInteraction: Bool = false
+    ) {
         guard !key.isEmpty else { return }
 
-        let status = SecItemDelete(queryVariants(key: key, service: service)[0] as CFDictionary)
+        var query = queryVariants(key: key, service: service)[0]
+        applyInteractionPolicy(&query, allowUserInteraction: allowUserInteraction)
+
+        let status = SecItemDelete(query as CFDictionary)
         guard status != errSecSuccess, status != errSecItemNotFound else { return }
         logFailure("delete", status: status, service: service, key: key)
     }
@@ -147,6 +167,7 @@ enum AuthKeychainStore {
         let context = LAContext()
         context.interactionNotAllowed = true
         query[kSecUseAuthenticationContext as String] = context
+        query[kSecUseAuthenticationUI as String] = kSecUseAuthenticationUIFail
     }
 
     private nonisolated static func logFailure(_ operation: String, status: OSStatus, service: String, key: String) {
@@ -182,7 +203,12 @@ struct AuthTokenStore: Sendable {
             return nil
         }
 
-        AuthKeychainStore.set(legacy, for: key, service: service)
+        AuthKeychainStore.set(
+            legacy,
+            for: key,
+            service: service,
+            allowUserInteraction: allowUserInteraction
+        )
         defaults.removeObject(forKey: key)
         return legacy
     }
@@ -241,7 +267,11 @@ struct KeychainAuthLocalStorage: AuthLocalStorage, Sendable {
     }
 
     nonisolated func retrieve(key: String) throws -> Data? {
-        if let stored = AuthKeychainStore.data(for: key, service: service) {
+        if let stored = AuthKeychainStore.data(
+            for: key,
+            service: service,
+            allowUserInteraction: false
+        ) {
             defaults.removeObject(forKey: namespacedKey(for: key))
             return stored
         }
@@ -250,7 +280,7 @@ struct KeychainAuthLocalStorage: AuthLocalStorage, Sendable {
             return nil
         }
 
-        AuthKeychainStore.set(legacy, for: key, service: service)
+        AuthKeychainStore.set(legacy, for: key, service: service, allowUserInteraction: false)
         defaults.removeObject(forKey: namespacedKey(for: key))
         return legacy
     }

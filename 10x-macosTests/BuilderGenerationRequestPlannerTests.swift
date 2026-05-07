@@ -85,11 +85,60 @@ final class BuilderGenerationRequestPlannerTests: XCTestCase {
         XCTAssertNil(options.thinking)
     }
 
+    func testForcedFirstToolOverridesRequestTypeToolChoice() {
+        let options = BuilderGenerationRequestPlanner.requestOptionsForGeneration(
+            requestType: .neutral,
+            forcedFirstToolName: "write_file"
+        )
+
+        XCTAssertEqual(options.toolChoice?["type"] as? String, "tool")
+        XCTAssertEqual(options.toolChoice?["name"] as? String, "write_file")
+        XCTAssertEqual(options.outputConfig?["effort"] as? String, "medium")
+        XCTAssertNil(options.thinking)
+    }
+
     func testNeutralRequestKeepsAdaptiveThinking() {
         let options = BuilderGenerationRequestPlanner.requestOptionsForGeneration(
             requestType: .neutral
         )
 
         XCTAssertEqual(options.thinking?["type"] as? String, "adaptive")
+    }
+
+    func testBareContinueInEmptyBuildProjectGetsImplicitBuildInstruction() {
+        let instruction = BuilderGenerationRequestPlanner.implicitBuildContinuationInstruction(
+            requestText: "Continue",
+            mode: .build,
+            hasFileTree: false,
+            hasProjectStatus: false
+        )
+
+        XCTAssertNotNil(instruction)
+        XCTAssertTrue(instruction?.contains("start building") == true)
+        XCTAssertTrue(instruction?.contains("no generated files") == true)
+    }
+
+    func testShortNonContinuationInEmptyBuildProjectGetsImplicitBuildInstruction() {
+        let instruction = BuilderGenerationRequestPlanner.implicitBuildContinuationInstruction(
+            requestText: "test",
+            mode: .build,
+            hasFileTree: false,
+            hasProjectStatus: false
+        )
+
+        XCTAssertNotNil(instruction)
+        XCTAssertTrue(instruction?.contains("The visible user message is: \"test\".") == true)
+        XCTAssertTrue(instruction?.contains("start building") == true)
+    }
+
+    func testBareContinueDoesNotOverrideExistingBuildProject() {
+        let instruction = BuilderGenerationRequestPlanner.implicitBuildContinuationInstruction(
+            requestText: "Continue",
+            mode: .build,
+            hasFileTree: true,
+            hasProjectStatus: false
+        )
+
+        XCTAssertNil(instruction)
     }
 }

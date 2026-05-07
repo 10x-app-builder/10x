@@ -10,7 +10,7 @@ enum SettingsSection: String, CaseIterable, Identifiable {
     var isAvailableInBeta: Bool {
         switch self {
         case .billing:
-            return !Config.billingTestMode
+            return Config.requiresSignIn && !Config.billingTestMode
         case .general, .usage:
             return true
         }
@@ -120,7 +120,7 @@ struct SettingsView: View {
         case .usage:
             UsageSettingsView()
         case .billing:
-            if Config.billingTestMode {
+            if Config.billingTestMode || !Config.requiresSignIn {
                 BillingDisabledSettingsView()
             } else {
                 BillingView()

@@ -29,6 +29,26 @@ extension BuilderViewModel {
             mergedSettings.removeValue(forKey: BuilderProject.appStoreSubmissionSettingsKey)
         }
 
+        if !Config.requiresSignIn {
+            if let updatedProject = await localStore.updateLocalProject(
+                id: project.id,
+                settings: mergedSettings.isEmpty ? nil : mergedSettings,
+                replaceSettings: true
+            ) {
+                if let idx = projects.firstIndex(where: { $0.id == updatedProject.id }) {
+                    projects[idx] = updatedProject
+                }
+                if let idx = archivedProjects.firstIndex(where: { $0.id == updatedProject.id }) {
+                    archivedProjects[idx] = updatedProject
+                }
+                if activeProject?.id == updatedProject.id {
+                    activeProject = updatedProject
+                }
+            }
+            await saveLocally(touchChat: false)
+            return
+        }
+
         do {
             let updatedProject = try await supabase.updateProject(
                 id: project.id,
@@ -111,6 +131,12 @@ extension BuilderViewModel {
     }
 
     func publishAppStoreSubmission() async {
+        guard Config.requiresSignIn else {
+            appStoreSubmissionError = "Publishing hosted legal pages requires sign-in."
+            appStoreSubmissionStatus = nil
+            return
+        }
+
         guard let project = activeProject else {
             appStoreSubmissionError = "No active project."
             return
@@ -151,6 +177,12 @@ extension BuilderViewModel {
     }
 
     func unpublishAppStoreSubmission() async {
+        guard Config.requiresSignIn else {
+            appStoreSubmissionError = "Publishing hosted legal pages requires sign-in."
+            appStoreSubmissionStatus = nil
+            return
+        }
+
         guard let project = activeProject else {
             appStoreSubmissionError = "No active project."
             return

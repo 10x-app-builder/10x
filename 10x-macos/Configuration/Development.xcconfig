@@ -1,6 +1,10 @@
 // Development configuration
 // Replace placeholder Supabase values before using hosted auth or backend features.
 API_BASE_URL = http:/$()/localhost:8000
+REQUIRE_SIGN_IN = NO
+USE_CODEX_OAUTH_GENERATION = YES
+CODEX_OAUTH_MODEL = gpt-5.5
+CODEX_RESPONSES_BASE_URL = https:/$()/chatgpt.com/backend-api/codex
 SUPABASE_URL = https://your-project-ref.supabase.co
 SUPABASE_ANON_KEY = sb_publishable_your_key
 BILLING_TEST_MODE = NO

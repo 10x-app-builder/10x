@@ -8,6 +8,14 @@ extension BuilderViewModel {
             isLoadingProjects = false
             hasLoadedProjects = true
         }
+
+        if !Config.requiresSignIn {
+            let localProjects = await localStore.loadLocalProjects()
+            projects = localProjects.active
+            archivedProjects = localProjects.archived
+            return
+        }
+
         do {
             let userId = Self.userIdFromJWT(accessToken)
             guard let userId else {
@@ -22,6 +30,12 @@ extension BuilderViewModel {
     }
 
     func loadAvailableSkills(accessToken: String) async {
+        if !Config.requiresSignIn {
+            availableSkills = SkillsManager.localRegistry()
+            isLoadingSkills = false
+            return
+        }
+
         guard !accessToken.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             availableSkills = []
             isLoadingSkills = false
@@ -39,6 +53,18 @@ extension BuilderViewModel {
     }
 
     func archiveProject(_ project: BuilderProject) async {
+        if !Config.requiresSignIn {
+            guard let archivedProject = await localStore.updateLocalProject(id: project.id, status: "archived") else {
+                return
+            }
+            projects.removeAll { $0.id == project.id }
+            upsertProject(archivedProject, in: &archivedProjects)
+            if activeProject?.id == archivedProject.id {
+                activeProject = archivedProject
+            }
+            return
+        }
+
         do {
             let archivedProject = try await supabase.archiveProject(id: project.id)
             projects.removeAll { $0.id == project.id }
@@ -52,6 +78,18 @@ extension BuilderViewModel {
     }
 
     func unarchiveProject(_ project: BuilderProject) async {
+        if !Config.requiresSignIn {
+            guard let restoredProject = await localStore.updateLocalProject(id: project.id, status: "active") else {
+                return
+            }
+            archivedProjects.removeAll { $0.id == project.id }
+            upsertProject(restoredProject, in: &projects)
+            if activeProject?.id == restoredProject.id {
+                activeProject = restoredProject
+            }
+            return
+        }
+
         do {
             let restoredProject = try await supabase.unarchiveProject(id: project.id)
             archivedProjects.removeAll { $0.id == project.id }
@@ -65,6 +103,31 @@ extension BuilderViewModel {
     }
 
     func deleteProject(_ project: BuilderProject) async {
+        if !Config.requiresSignIn {
+            await localStore.deleteLocalProject(id: project.id)
+            projects.removeAll { $0.id == project.id }
+            archivedProjects.removeAll { $0.id == project.id }
+            if activeProject?.id == project.id {
+                activeProject = nil
+                localProjectPath = nil
+                previewScreenshot = nil
+                lastPreviewedFileTreeRevision = nil
+                projectWarnings = []
+                productionChecklistState = .empty
+                appStoreReviewState = .empty
+                appStoreReviewStatus = nil
+                appStoreReviewError = nil
+                appStoreSubmissionDraft = .empty
+                appStoreSubmissionStatus = nil
+                appStoreSubmissionError = nil
+                isGeneratingAppStoreSubmission = false
+                isPublishingAppStoreSubmission = false
+                reviewAssetImageCache = [:]
+            }
+            await localStore.deleteProjectData(projectName: project.name, projectId: project.id)
+            return
+        }
+
         do {
             try await supabase.deleteProject(id: project.id)
             projects.removeAll { $0.id == project.id }
@@ -109,9 +172,16 @@ extension BuilderViewModel {
         do {
             let finalProject: BuilderProject
             if trimmedName != project.name {
-                finalProject = try await supabase.updateProject(id: project.id, data: UpdateProjectData(name: trimmedName))
+                if Config.requiresSignIn {
+                    finalProject = try await supabase.updateProject(id: project.id, data: UpdateProjectData(name: trimmedName))
+                } else {
+                    finalProject = await localStore.updateLocalProject(id: project.id, name: trimmedName) ?? project
+                }
             } else {
                 finalProject = project
+                if !Config.requiresSignIn {
+                    await localStore.saveLocalProject(project)
+                }
             }
 
             let projectDir = if trimmedName != project.name {
@@ -178,7 +248,12 @@ extension BuilderViewModel {
                 return
             }
             print("[10x] Creating project: \(name)")
-            let project = try await supabase.createProject(userId: userId, name: name)
+            let project: BuilderProject
+            if Config.requiresSignIn {
+                project = try await supabase.createProject(userId: userId, name: name)
+            } else {
+                project = await localStore.createLocalProject(userId: userId, name: name)
+            }
             print("[10x] Project created: \(project.id)")
             projects.insert(project, at: 0)
             selectProject(project, accessToken: accessToken)
@@ -195,10 +270,18 @@ extension BuilderViewModel {
         let selection = try await projectImporter.resolveSelection(at: selectionURL)
         try await projectImporter.validateSwiftUISources(at: selection.rootURL)
 
-        let createdProject = try await supabase.createProject(
-            userId: userId,
-            name: selection.displayName
-        )
+        let createdProject: BuilderProject
+        if Config.requiresSignIn {
+            createdProject = try await supabase.createProject(
+                userId: userId,
+                name: selection.displayName
+            )
+        } else {
+            createdProject = await localStore.createLocalProject(
+                userId: userId,
+                name: selection.displayName
+            )
+        }
         let projectRoot = try await previewService.scaffoldProjectDirectory(
             projectName: createdProject.name,
             projectId: createdProject.id
@@ -209,10 +292,19 @@ extension BuilderViewModel {
                 from: selection,
                 into: projectRoot
             )
-            let importedProject = try await supabase.updateProject(
-                id: createdProject.id,
-                data: UpdateProjectData(settings: importResult.metadata.settingsDictionary)
-            )
+            let importedProject: BuilderProject
+            if Config.requiresSignIn {
+                importedProject = try await supabase.updateProject(
+                    id: createdProject.id,
+                    data: UpdateProjectData(settings: importResult.metadata.settingsDictionary)
+                )
+            } else {
+                importedProject = await localStore.updateLocalProject(
+                    id: createdProject.id,
+                    settings: importResult.metadata.settingsDictionary,
+                    replaceSettings: true
+                ) ?? createdProject
+            }
 
             await localStore.saveFileTree(
                 importResult.fileTree,
@@ -220,20 +312,26 @@ extension BuilderViewModel {
                 projectId: importedProject.id
             )
 
-            let conversation = try await supabase.fetchConversation(projectId: importedProject.id)
-            if let conversationId = conversation.conversationId {
-                _ = try? await supabase.createVersion(
-                    projectId: importedProject.id,
-                    conversationId: conversationId,
-                    fileTree: importResult.fileTree,
-                    prompt: "Imported existing SwiftUI project: \(selection.displayName)"
-                )
+            if Config.requiresSignIn {
+                let conversation = try await supabase.fetchConversation(projectId: importedProject.id)
+                if let conversationId = conversation.conversationId {
+                    _ = try? await supabase.createVersion(
+                        projectId: importedProject.id,
+                        conversationId: conversationId,
+                        fileTree: importResult.fileTree,
+                        prompt: "Imported existing SwiftUI project: \(selection.displayName)"
+                    )
+                }
             }
 
             upsertProject(importedProject, in: &projects)
             return importedProject
         } catch {
-            try? await supabase.deleteProject(id: createdProject.id)
+            if Config.requiresSignIn {
+                try? await supabase.deleteProject(id: createdProject.id)
+            } else {
+                await localStore.deleteLocalProject(id: createdProject.id)
+            }
             try? FileManager.default.removeItem(at: projectRoot)
             throw error
         }
@@ -444,6 +542,45 @@ extension BuilderViewModel {
 
         let hadLocalTree = hasLocalTree
 
+        if !Config.requiresSignIn {
+            guard activeProject?.id == projectId else { return }
+
+            versions = []
+            if !hadLocalChats {
+                await saveLocally(touchChat: false)
+            }
+
+            if projectStatus == nil, projectStatusState.hasContent, let project = activeProject {
+                await localStore.saveProjectStatus(
+                    projectStatusState,
+                    projectName: project.name,
+                    projectId: project.id,
+                    projectDir: localProjectPath
+                )
+            }
+
+            mode = (!fileTree.isEmpty || hadLocalTree) ? .build : .plan
+
+            await sanitizePreviewScreenLibrary()
+            selectedPreviewScreenID = previewScreenLibrary.first?.id
+            selectedCapturedScreenID = previewScreenLibrary.isEmpty ? capturedScreenLibrary.first?.id : nil
+
+            lastPreviewedFileTreeRevision = previewScreenLibrary.isEmpty ? nil : fileTreeRevision
+
+            localProjectPath = projectDirExists && !fileTree.isEmpty ? projectDir : nil
+            if !fileTree.isEmpty {
+                await previewService.writeProductionGuideIfNeeded(
+                    projectName: projectName,
+                    projectId: projectId,
+                    fileTree: fileTree,
+                    environmentVariables: environmentVariables
+                )
+            }
+            startFileWatcherIfNeeded()
+            scheduleGeneratedChatTitleIfNeeded()
+            return
+        }
+
         async let messagesTask: [BuilderMessage] = {
             do {
                 let (msgs, _) = try await supabase.fetchConversation(projectId: projectId)
@@ -616,6 +753,18 @@ extension BuilderViewModel {
             mergedSettings.removeValue(forKey: BuilderProject.dependencyManifestSettingsKey)
         }
 
+        if !Config.requiresSignIn {
+            if let updatedProject = await localStore.updateLocalProject(
+                id: project.id,
+                settings: mergedSettings.isEmpty ? nil : mergedSettings,
+                replaceSettings: true
+            ) {
+                replaceProject(updatedProject)
+            }
+            await saveLocally(touchChat: false)
+            return
+        }
+
         do {
             let updatedProject = try await supabase.updateProject(
                 id: project.id,
@@ -639,6 +788,18 @@ extension BuilderViewModel {
             mergedSettings[BuilderProject.backendStateSettingsKey] = encoded
         } else {
             mergedSettings.removeValue(forKey: BuilderProject.backendStateSettingsKey)
+        }
+
+        if !Config.requiresSignIn {
+            if let updatedProject = await localStore.updateLocalProject(
+                id: project.id,
+                settings: mergedSettings.isEmpty ? nil : mergedSettings,
+                replaceSettings: true
+            ) {
+                replaceProject(updatedProject)
+            }
+            await saveLocally(touchChat: false)
+            return
         }
 
         do {
@@ -666,6 +827,18 @@ extension BuilderViewModel {
             mergedSettings.removeValue(forKey: BuilderProject.superwallStateSettingsKey)
         }
 
+        if !Config.requiresSignIn {
+            if let updatedProject = await localStore.updateLocalProject(
+                id: project.id,
+                settings: mergedSettings.isEmpty ? nil : mergedSettings,
+                replaceSettings: true
+            ) {
+                replaceProject(updatedProject)
+            }
+            await saveLocally(touchChat: false)
+            return
+        }
+
         do {
             let updatedProject = try await supabase.updateProject(
                 id: project.id,
@@ -683,6 +856,8 @@ extension BuilderViewModel {
         let parts = token.split(separator: ".")
         guard parts.count >= 2 else { return nil }
         var payload = String(parts[1])
+            .replacingOccurrences(of: "-", with: "+")
+            .replacingOccurrences(of: "_", with: "/")
         let remainder = payload.count % 4
         if remainder > 0 { payload += String(repeating: "=", count: 4 - remainder) }
         guard let data = Data(base64Encoded: payload),
@@ -719,6 +894,7 @@ extension BuilderViewModel {
             return (name, value)
         }
         guard !hostedSecrets.isEmpty else { return nil }
+        guard Config.requiresSignIn else { return nil }
 
         let valuesByKey = Dictionary(uniqueKeysWithValues: variables.map { ($0.normalizedKey, $0.value) })
         guard let projectURL = valuesByKey["SUPABASE_URL"],

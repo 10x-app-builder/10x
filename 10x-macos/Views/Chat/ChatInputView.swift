@@ -754,7 +754,7 @@ struct ChatInputView: View {
         if let composerError, !composerError.isEmpty {
             return
         }
-        if billing.totalCredits <= 0 {
+        if Config.requiresSignIn && billing.totalCredits <= 0 {
             composerError = "You’re out of credits. Get a plan or credit pack to continue."
             openPlansAndPacks()
             return

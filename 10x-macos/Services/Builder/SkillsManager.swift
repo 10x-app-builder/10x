@@ -11,8 +11,16 @@ actor SkillsManager {
 
     // MARK: - Registry (lightweight, cached)
 
+    nonisolated static func localRegistry() -> [SkillRegistryEntry] {
+        mergedRegistry(bundled: BundledSkillsCatalog.registry, remote: [])
+    }
+
     /// Fetch the skill registry from the API (or return cached).
     func fetchRegistry(accessToken: String) async -> [SkillRegistryEntry] {
+        if !Config.requiresSignIn {
+            return Self.localRegistry()
+        }
+
         if !registryLoaded {
             do {
                 let response: SkillsListResponse = try await api.get(
@@ -119,7 +127,7 @@ actor SkillsManager {
         return "- **\(entry.displayTitle)** (`\(entry.name)`): \(entry.userFacingDescription) Tags: \(tags)"
     }
 
-    private static func mergedRegistry(
+    private nonisolated static func mergedRegistry(
         bundled: [SkillRegistryEntry],
         remote: [SkillRegistryEntry]
     ) -> [SkillRegistryEntry] {

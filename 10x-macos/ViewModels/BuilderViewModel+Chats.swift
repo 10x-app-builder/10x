@@ -427,6 +427,8 @@ extension BuilderViewModel {
     }
 
     func scheduleGeneratedChatTitleIfNeeded() {
+        guard Config.requiresSignIn else { return }
+
         guard let chat = activeChat,
               chat.isAutoNamed,
               !chat.hasGeneratedTitle,

@@ -26,6 +26,14 @@
     <string>public.app-category.developer-tools</string>
     <key>API_BASE_URL</key>
     <string>$(API_BASE_URL)</string>
+    <key>REQUIRE_SIGN_IN</key>
+    <string>$(REQUIRE_SIGN_IN)</string>
+    <key>USE_CODEX_OAUTH_GENERATION</key>
+    <string>$(USE_CODEX_OAUTH_GENERATION)</string>
+    <key>CODEX_OAUTH_MODEL</key>
+    <string>$(CODEX_OAUTH_MODEL)</string>
+    <key>CODEX_RESPONSES_BASE_URL</key>
+    <string>$(CODEX_RESPONSES_BASE_URL)</string>
     <key>SUPABASE_URL</key>
     <string>$(SUPABASE_URL)</string>
     <key>SUPABASE_ANON_KEY</key>

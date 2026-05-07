@@ -507,6 +507,8 @@ extension BuilderViewModel {
     }
 
     func persistToSupabase(projectId: String) async {
+        guard Config.requiresSignIn else { return }
+
         do {
             let (_, conversationId) = try await Self.withTimeout(
                 seconds: 5,
@@ -568,6 +570,24 @@ extension BuilderViewModel {
         if isBuildFix { return true }
         if requestType == .build { return true }
         return currentMode == .build
+    }
+
+    nonisolated static func hasSavedProjectStatus(
+        plan: String?,
+        tasks: String?,
+        warnings: [BuilderProjectWarning],
+        dependencyManifest: ProjectDependencyManifest?
+    ) -> Bool {
+        if plan?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false {
+            return true
+        }
+        if tasks?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false {
+            return true
+        }
+        if !warnings.isEmpty {
+            return true
+        }
+        return dependencyManifest?.dependencies.isEmpty == false
     }
 
     nonisolated static func previewRefreshOverrideForRestart(
@@ -829,7 +849,21 @@ extension BuilderViewModel {
             messageAction: messageAction
         )
         let activeIntegrationToolAvailability = self.integrationToolAvailability
-        let requestOptions = BuilderGenerationRequestPlanner.requestOptionsForGeneration(requestType: requestType)
+        let implicitBuildContinuationInstruction = BuilderGenerationRequestPlanner.implicitBuildContinuationInstruction(
+            requestText: text,
+            mode: mode,
+            hasFileTree: !fileTree.isEmpty,
+            hasProjectStatus: Self.hasSavedProjectStatus(
+                plan: projectPlan,
+                tasks: projectTasks,
+                warnings: activeRoadmapWarnings,
+                dependencyManifest: projectDependencyManifest
+            )
+        )
+        let requestOptions = BuilderGenerationRequestPlanner.requestOptionsForGeneration(
+            requestType: requestType,
+            forcedFirstToolName: implicitBuildContinuationInstruction == nil ? nil : "write_file"
+        )
         let generationTools = BuilderGenerationRequestPlanner.toolsForGeneration(
             requestType: requestType,
             mode: mode,
@@ -981,6 +1015,10 @@ extension BuilderViewModel {
             guard generationRunID == activeGenerationRunID else { return }
             contextState = preparedConversationContext.contextState
             var claudeMessages = preparedConversationContext.messages
+            if restartContextNote == nil, !isBuildFix,
+               let continuationInstruction = implicitBuildContinuationInstruction {
+                claudeMessages.append(["role": "user", "content": continuationInstruction])
+            }
             if let restartContextNote, !restartContextNote.isEmpty {
                 claudeMessages.append(["role": "user", "content": restartContextNote])
             }
@@ -1324,7 +1362,7 @@ extension BuilderViewModel {
             generationStatus = nil
             Task { await saveLocally() }
 
-        case .done(let accumulatedText, _):
+        case .done:
             let finalizedSteps = finalizeUnfinishedToolSteps(
                 activeSteps,
                 fallbackOutput: restartContinuation == nil
@@ -1337,21 +1375,6 @@ extension BuilderViewModel {
             }
             if !currentSegmentContent.isEmpty {
                 appendAssistantSegmentMessage(currentSegmentContent)
-            } else if accumulatedText.isEmpty {
-                let assistantMsg = BuilderMessage(
-                    id: UUID().uuidString,
-                    conversationId: "",
-                    role: "assistant",
-                    content: "",
-                    versionId: nil,
-                    createdAt: ISO8601DateFormatter().string(from: Date()),
-                    mode: mode
-                )
-                withAnimation(.none) {
-                    messages.append(assistantMsg)
-                    chatItems.append(.message(assistantMsg))
-                }
-                anchorDependencyChecklistIfNeeded(afterAssistantMessageId: assistantMsg.id)
             }
             finalizePendingDependencyChecklistAnchorIfNeeded()
             pendingAssistantContent = ""

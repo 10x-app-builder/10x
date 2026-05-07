@@ -48,6 +48,8 @@ final class AuthManager {
     private static let sdkSessionSyncTimeoutSeconds: Double = 5
     private static let startupRefreshTimeoutSeconds: Double = 8
     private static let accessTokenRefreshLeewaySeconds: TimeInterval = 60
+    private static let localUserId = "local-user"
+    private static let localUserEmail = "local@10x.dev"
 
     var isAuthenticated = false
     var isCheckingAuth = false
@@ -80,6 +82,11 @@ final class AuthManager {
     }
 
     init() {
+        guard Config.requiresSignIn else {
+            startLocalSession()
+            return
+        }
+
         startAuthStateObserver()
 
         if let saved = authTokenStore.string(for: tokenKey, allowUserInteraction: false), !saved.isEmpty {
@@ -107,6 +114,17 @@ final class AuthManager {
                 }
             }
         }
+    }
+
+    private func startLocalSession() {
+        activeSignInProvider = nil
+        accessToken = Self.localAccessToken()
+        refreshToken = nil
+        userId = Self.localUserId
+        userEmail = Self.localUserEmail
+        authError = nil
+        isAuthenticated = true
+        isCheckingAuth = false
     }
 
     func signInWithGoogle() {
@@ -406,6 +424,13 @@ final class AuthManager {
     }
 
     func validAccessToken() async -> String? {
+        guard Config.requiresSignIn else {
+            if accessToken?.isEmpty != false {
+                startLocalSession()
+            }
+            return accessToken
+        }
+
         guard let accessToken, !accessToken.isEmpty else {
             return nil
         }
@@ -761,6 +786,11 @@ final class AuthManager {
     }
 
     func handleUnauthorized() async {
+        guard Config.requiresSignIn else {
+            startLocalSession()
+            return
+        }
+
         let refreshed = await refreshSession()
         if !refreshed {
             signOut()
@@ -768,6 +798,11 @@ final class AuthManager {
     }
 
     func signOut() {
+        guard Config.requiresSignIn else {
+            startLocalSession()
+            return
+        }
+
         clearSessionState()
         Task {
             await SupabaseService.shared.signOut()
@@ -787,6 +822,32 @@ final class AuthManager {
         authTokenStore.remove(refreshTokenKey)
         UserDefaults.standard.removeObject(forKey: userIdKey)
         UserDefaults.standard.removeObject(forKey: userEmailKey)
+    }
+
+    private static func localAccessToken() -> String {
+        let now = Int(Date().timeIntervalSince1970)
+        let header: [String: Any] = [
+            "alg": "none",
+            "typ": "JWT",
+        ]
+        let payload: [String: Any] = [
+            "sub": localUserId,
+            "email": localUserEmail,
+            "role": "local",
+            "iat": now,
+            "exp": now + (60 * 60 * 24 * 365 * 20),
+        ]
+
+        let headerPart = base64EncodedJSON(header)
+        let payloadPart = base64EncodedJSON(payload)
+        return "\(headerPart).\(payloadPart).local"
+    }
+
+    private static func base64EncodedJSON(_ object: [String: Any]) -> String {
+        guard let data = try? JSONSerialization.data(withJSONObject: object, options: [.sortedKeys]) else {
+            return ""
+        }
+        return data.base64EncodedString()
     }
 }
 

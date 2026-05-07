@@ -1,6 +1,10 @@
 // Production configuration
 // Public defaults are placeholders. Set your own infrastructure values before shipping.
 API_BASE_URL = https://api.example.invalid/
+REQUIRE_SIGN_IN = YES
+USE_CODEX_OAUTH_GENERATION = NO
+CODEX_OAUTH_MODEL = gpt-5.5
+CODEX_RESPONSES_BASE_URL = https:/$()/chatgpt.com/backend-api/codex
 SUPABASE_URL = https://your-project-ref.supabase.co
 SUPABASE_ANON_KEY = sb_publishable_your_key
 BILLING_TEST_MODE = NO

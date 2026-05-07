@@ -82,9 +82,10 @@ enum BuilderGenerationRequestPlanner {
     }
 
     static func requestOptionsForGeneration(
-        requestType: BuilderGenerationRequestType
+        requestType: BuilderGenerationRequestType,
+        forcedFirstToolName: String? = nil
     ) -> GenerationService.RequestOptions {
-        let effort: String
+        var effort: String
         switch requestType {
         case .neutral:
             effort = "low"
@@ -96,7 +97,12 @@ enum BuilderGenerationRequestPlanner {
             effort = "medium"
         }
 
-        let toolChoice = toolChoiceForGeneration(requestType: requestType)
+        let toolChoice = forcedFirstToolName
+            .flatMap(toolChoice(named:))
+            ?? toolChoiceForGeneration(requestType: requestType)
+        if forcedFirstToolName != nil, effort == "low" {
+            effort = "medium"
+        }
 
         return GenerationService.RequestOptions(
             toolChoice: toolChoice,
@@ -104,6 +110,46 @@ enum BuilderGenerationRequestPlanner {
             outputConfig: ["effort": effort],
             cacheControl: ["type": "ephemeral"]
         )
+    }
+
+    static func implicitBuildContinuationInstruction(
+        requestText: String,
+        mode: ProjectMode,
+        hasFileTree: Bool,
+        hasProjectStatus: Bool
+    ) -> String? {
+        guard mode == .build, !hasFileTree else { return nil }
+
+        let normalized = normalizedContinuationCommand(requestText)
+        let bareContinuationCommands: Set<String> = [
+            "begin",
+            "build",
+            "build it",
+            "continue",
+            "do it",
+            "go",
+            "make it",
+            "start",
+            "start building",
+            "yes",
+            "yep",
+        ]
+        let isBareContinuation = bareContinuationCommands.contains(normalized)
+
+        let projectStatusNote = hasProjectStatus
+            ? "Use the saved project status when it is relevant."
+            : "There is no saved plan or milestone checklist yet, so infer the first implementation pass from the latest substantive user brief."
+        let requestNote = isBareContinuation
+            ? "The visible user message is a short continuation command: \"\(requestText)\"."
+            : "The visible user message is: \"\(requestText)\"."
+
+        return """
+        \(requestNote)
+        Treat it as approval to start building the native iOS app described in the latest substantive user brief in this conversation.
+        This workspace has no generated files yet. \(projectStatusNote)
+        Create the initial polished SwiftUI MVP now using file tools. Start with the minimum complete project files, use mock/demo data when live dependencies are not configured, and do not return a reasoning-only response.
+        If you cannot safely create files, return visible text explaining the blocker.
+        """
     }
 
     static func shouldSuppressIntermediateAssistantText(
@@ -157,18 +203,34 @@ enum BuilderGenerationRequestPlanner {
         return false
     }
 
-    private static func toolChoiceForGeneration(
+    private static func normalizedContinuationCommand(_ text: String) -> String {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines.union(.punctuationCharacters))
+        let collapsed = trimmed.replacingOccurrences(
+            of: #"\s+"#,
+            with: " ",
+            options: .regularExpression
+        )
+        return collapsed.lowercased()
+    }
+
+    private nonisolated static func toolChoiceForGeneration(
         requestType: BuilderGenerationRequestType
     ) -> [String: Any]? {
         switch requestType {
         case .liveSetup:
-            return [
-                "type": "tool",
-                "name": "update_project_dependencies",
-            ]
+            return toolChoice(named: "update_project_dependencies")
         case .neutral, .plan, .build:
             return nil
         }
+    }
+
+    private nonisolated static func toolChoice(named name: String) -> [String: Any]? {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        return [
+            "type": "tool",
+            "name": trimmed,
+        ]
     }
 
     private static func isPlanningRequest(_ text: String) -> Bool {

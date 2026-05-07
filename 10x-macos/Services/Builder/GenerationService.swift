@@ -34,12 +34,14 @@ enum GenerationRunOutcome: Sendable {
     case failed(message: String)
 }
 
-/// Client-side generation service that owns the Claude tool loop.
-/// Calls the thin API proxy, parses tool_use blocks, executes tools locally,
-/// and sends results back — repeating until Claude is done.
+/// Client-side generation service that owns the model tool loop.
+/// Streams from the configured model provider, executes tools locally,
+/// and sends results back until the model is done.
 actor GenerationService {
     private let api = APIClient()
     private let contextManager = BuilderContextManager()
+    private let codexOAuth = CodexOAuthService.shared
+    private let codexResponsesClient = CodexResponsesClient()
     private let maxIterations = 80
     private let claudeProxyMaxTokens = 64_000
 
@@ -81,8 +83,8 @@ actor GenerationService {
     ///
     /// - Parameters:
     ///   - systemPrompt: The mode-aware system prompt.
-    ///   - claudeMessages: Message history to send to Claude.
-    ///   - tools: Tool definitions for Claude.
+    ///   - claudeMessages: Claude-shaped message history used by both generation providers.
+    ///   - tools: Tool definitions for the active model provider.
     ///   - toolExecutor: Executes tools against real files.
     ///   - accessToken: JWT for API auth.
     ///   - onEvent: Callback for each event, delivered in order on the main actor.
@@ -105,10 +107,11 @@ actor GenerationService {
         var messages = claudeMessages
         var pendingToolChoice = requestOptions.toolChoice
         let effectiveMaxTokens = min(max(maxTokens, 1), claudeProxyMaxTokens)
+        let usesCodexOAuth = Config.useCodexOAuthGeneration
         print(
-            "[billing-debug] generation.run.start billingGroupId=\(billingGroupId) sessionId=\(sessionId ?? "nil") projectId=\(projectId ?? "nil") initialMessageCount=\(messages.count) toolCount=\(tools.count) maxTokens=\(effectiveMaxTokens) preview=\(billingMessagePreview ?? "")"
+            "[billing-debug] generation.run.start provider=\(usesCodexOAuth ? "codex_oauth" : "claude_proxy") billingGroupId=\(billingGroupId) sessionId=\(sessionId ?? "nil") projectId=\(projectId ?? "nil") initialMessageCount=\(messages.count) toolCount=\(tools.count) maxTokens=\(effectiveMaxTokens) preview=\(billingMessagePreview ?? "")"
         )
-        // Claude API requires the last message to be role "user".
+        // The model APIs require the last message to be role "user".
         // Strip any trailing assistant messages (e.g. from prior generation history).
         while let last = messages.last, (last["role"] as? String) == "assistant" {
             messages.removeLast()
@@ -116,6 +119,7 @@ actor GenerationService {
 
         var accumulatedText = ""
         var iteration = 0
+        var emptyModelResultRetries = 0
 
         while iteration < maxIterations {
             iteration += 1
@@ -132,15 +136,19 @@ actor GenerationService {
             await onEvent(.status(iteration == 1 ? .reviewingRecentWork : .workingFromLatestResults))
 
             let contextAccessToken: String
-            do {
-                contextAccessToken = try await currentAccessToken(
-                    fallback: accessToken,
-                    provider: accessTokenProvider
-                )
-            } catch {
-                let message = error.localizedDescription
-                await onEvent(.error(message: message))
-                return .failed(message: message)
+            if usesCodexOAuth {
+                contextAccessToken = accessToken
+            } else {
+                do {
+                    contextAccessToken = try await currentAccessToken(
+                        fallback: accessToken,
+                        provider: accessTokenProvider
+                    )
+                } catch {
+                    let message = error.localizedDescription
+                    await onEvent(.error(message: message))
+                    return .failed(message: message)
+                }
             }
 
             let preparedContext = await prepareRequestContext(
@@ -161,30 +169,47 @@ actor GenerationService {
                 )
             }
 
-            // Call Claude via the proxy
+            // Call the configured model provider.
             let streamResult: StreamResult
             do {
                 await onEvent(.status(.choosingNextStep))
-                let requestAccessToken = try await currentAccessToken(
-                    fallback: accessToken,
-                    provider: accessTokenProvider
-                )
-                print(
-                    "[billing-debug] generation.claude_call.begin billingGroupId=\(billingGroupId) iteration=\(iteration) estimatedTokens=\(preparedContext.exactTokensAfter ?? preparedContext.approximateTokensAfter) didCompact=\(preparedContext.didCompact)"
-                )
-                streamResult = try await callClaudeProxy(
-                    system: systemPrompt,
-                    messages: messages,
-                    tools: tools,
-                    requestOptions: iterationRequestOptions,
-                    maxTokens: effectiveMaxTokens,
-                    accessToken: requestAccessToken,
-                    projectId: projectId,
-                    sessionId: sessionId,
-                    billingGroupId: billingGroupId,
-                    billingMessagePreview: billingMessagePreview,
-                    onEvent: onEvent
-                )
+                if usesCodexOAuth {
+                    print(
+                        "[billing-debug] generation.codex_call.begin billingGroupId=\(billingGroupId) iteration=\(iteration) estimatedTokens=\(preparedContext.exactTokensAfter ?? preparedContext.approximateTokensAfter) didCompact=\(preparedContext.didCompact)"
+                    )
+                    streamResult = try await callCodexResponses(
+                        system: systemPrompt,
+                        messages: messages,
+                        tools: tools,
+                        requestOptions: iterationRequestOptions,
+                        projectId: projectId,
+                        sessionId: sessionId,
+                        billingGroupId: billingGroupId,
+                        billingMessagePreview: billingMessagePreview,
+                        onEvent: onEvent
+                    )
+                } else {
+                    let requestAccessToken = try await currentAccessToken(
+                        fallback: accessToken,
+                        provider: accessTokenProvider
+                    )
+                    print(
+                        "[billing-debug] generation.claude_call.begin billingGroupId=\(billingGroupId) iteration=\(iteration) estimatedTokens=\(preparedContext.exactTokensAfter ?? preparedContext.approximateTokensAfter) didCompact=\(preparedContext.didCompact)"
+                    )
+                    streamResult = try await callClaudeProxy(
+                        system: systemPrompt,
+                        messages: messages,
+                        tools: tools,
+                        requestOptions: iterationRequestOptions,
+                        maxTokens: effectiveMaxTokens,
+                        accessToken: requestAccessToken,
+                        projectId: projectId,
+                        sessionId: sessionId,
+                        billingGroupId: billingGroupId,
+                        billingMessagePreview: billingMessagePreview,
+                        onEvent: onEvent
+                    )
+                }
                 pendingToolChoice = nil
                 if let onClaudeCallFinished {
                     await onClaudeCallFinished()
@@ -197,7 +222,7 @@ actor GenerationService {
                     return toolUse.name
                 }.joined(separator: ",")
                 print(
-                    "[billing-debug] generation.claude_call.end billingGroupId=\(billingGroupId) iteration=\(iteration) textChars=\(streamResult.text.count) toolUses=\(streamResult.toolUses.count) tools=[\(toolSummary)]"
+                    "[billing-debug] generation.\(usesCodexOAuth ? "codex_call" : "claude_call").end billingGroupId=\(billingGroupId) iteration=\(iteration) textChars=\(streamResult.text.count) toolUses=\(streamResult.toolUses.count) tools=[\(toolSummary)]"
                 )
             } catch {
                 pendingToolChoice = nil
@@ -206,15 +231,46 @@ actor GenerationService {
                 }
                 let message = error.localizedDescription
                 print(
-                    "[billing-debug] generation.claude_call.error billingGroupId=\(billingGroupId) iteration=\(iteration) error=\(message)"
+                    "[billing-debug] generation.\(usesCodexOAuth ? "codex_call" : "claude_call").error billingGroupId=\(billingGroupId) iteration=\(iteration) error=\(message)"
                 )
                 await onEvent(.error(message: message))
                 return .failed(message: message)
             }
 
+            let changedFileCount = await toolExecutor.filesChanged.count
+            let hasPriorVisibleProgress = !accumulatedText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                || changedFileCount > 0
+            if !hasPriorVisibleProgress,
+               streamResult.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+               streamResult.toolUses.isEmpty {
+                if emptyModelResultRetries < 1 {
+                    emptyModelResultRetries += 1
+                    pendingToolChoice = requestOptions.toolChoice
+                    print(
+                        "[billing-debug] generation.\(usesCodexOAuth ? "codex_call" : "claude_call").empty_retry billingGroupId=\(billingGroupId) iteration=\(iteration)"
+                    )
+                    messages.append([
+                        "role": "user",
+                        "content": """
+                        Your previous response contained no visible text and no tool calls.
+                        Continue the task now. If you can make progress, use the available tools. If you are blocked, explain the blocker clearly.
+                        """,
+                    ])
+                    continue
+                }
+
+                let message = "The model finished without returning text or tool calls. Try again or choose another model in Settings."
+                print(
+                    "[billing-debug] generation.\(usesCodexOAuth ? "codex_call" : "claude_call").empty_failed billingGroupId=\(billingGroupId) iteration=\(iteration)"
+                )
+                await onEvent(.error(message: message))
+                return .failed(message: message)
+            }
+
+            emptyModelResultRetries = 0
             accumulatedText += streamResult.text
 
-            // No tool calls means Claude is done
+            // No tool calls means the model is done.
             if streamResult.toolUses.isEmpty {
                 let hasChanges = await toolExecutor.filesChanged.count > 0
                 print(
@@ -226,6 +282,12 @@ actor GenerationService {
 
             // Build assistant message for conversation history
             var assistantContent: [[String: Any]] = []
+            for item in streamResult.responseInputItems {
+                assistantContent.append([
+                    "type": "response_input_item",
+                    "item": item,
+                ])
+            }
             if !streamResult.text.isEmpty {
                 assistantContent.append(["type": "text", "text": streamResult.text])
             }
@@ -383,9 +445,10 @@ actor GenerationService {
 
     // MARK: - Claude Proxy Call
 
-    private struct StreamResult {
+    struct StreamResult {
         var text: String = ""
         var toolUses: [ToolUse] = []
+        var responseInputItems: [[String: Any]] = []
     }
 
     private func executeToolHandlingApproval(
@@ -450,10 +513,52 @@ actor GenerationService {
         let appliedStrategies: [String]
     }
 
-    private struct ToolUse {
+    struct ToolUse {
         let id: String
         let name: String
         let input: [String: Any]
+    }
+
+    private func callCodexResponses(
+        system: String,
+        messages: [[String: Any]],
+        tools: [[String: Any]],
+        requestOptions: RequestOptions,
+        projectId: String?,
+        sessionId: String?,
+        billingGroupId: String,
+        billingMessagePreview: String?,
+        onEvent: @MainActor @Sendable @escaping (GenerationEvent) async -> Void
+    ) async throws -> StreamResult {
+        let credentials = try await codexOAuth.validCredentials()
+        do {
+            return try await codexResponsesClient.streamResponse(
+                system: system,
+                messages: messages,
+                tools: tools,
+                requestOptions: requestOptions,
+                credentials: credentials,
+                projectId: projectId,
+                sessionId: sessionId,
+                billingGroupId: billingGroupId,
+                billingMessagePreview: billingMessagePreview,
+                onEvent: onEvent
+            )
+        } catch CodexResponsesError.unauthorized {
+            let refreshed = try await codexOAuth.validCredentials(forceRefresh: true)
+            return try await codexResponsesClient.streamResponse(
+                system: system,
+                messages: messages,
+                tools: tools,
+                requestOptions: requestOptions,
+                credentials: refreshed,
+                projectId: projectId,
+                sessionId: sessionId,
+                billingGroupId: billingGroupId,
+                billingMessagePreview: billingMessagePreview,
+                onEvent: onEvent
+            )
+        }
     }
 
     /// Call the Claude proxy and parse the NDJSON stream into text + tool_use blocks.

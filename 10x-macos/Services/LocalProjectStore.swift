@@ -102,6 +102,10 @@ actor LocalProjectStore {
         Self.tenxDirectory(projectName: projectName, projectId: projectId)
     }
 
+    private func localProjectsIndexURL() -> URL {
+        Self.baseDirectory.appendingPathComponent("projects.json")
+    }
+
     private func chatsDir(projectName: String, projectId: String) -> URL {
         tenxDir(projectName: projectName, projectId: projectId)
             .appendingPathComponent("chats", isDirectory: true)
@@ -168,6 +172,121 @@ actor LocalProjectStore {
             .joined(separator: "-")
             .trimmingCharacters(in: .whitespacesAndNewlines)
         return sanitized.isEmpty ? "attachment" : sanitized
+    }
+
+    private static func timestamp() -> String {
+        ISO8601DateFormatter().string(from: Date())
+    }
+
+    private static func localSlug(from name: String) -> String {
+        let normalized = name
+            .lowercased()
+            .components(separatedBy: CharacterSet.alphanumerics.inverted)
+            .filter { !$0.isEmpty }
+            .joined(separator: "-")
+        return normalized.isEmpty ? "local-project" : normalized
+    }
+
+    // MARK: - Local Projects Index
+
+    private func loadLocalProjectIndex() -> [BuilderProject] {
+        let url = localProjectsIndexURL()
+        guard let data = try? Data(contentsOf: url),
+              let projects = try? JSONDecoder().decode([BuilderProject].self, from: data) else {
+            return []
+        }
+        return projects
+    }
+
+    private func saveLocalProjectIndex(_ projects: [BuilderProject]) {
+        do {
+            try ensureDir(Self.baseDirectory)
+            let data = try JSONEncoder().encode(projects)
+            try data.write(to: localProjectsIndexURL(), options: .atomic)
+        } catch {
+            print("Failed to save local projects index: \(error)")
+        }
+    }
+
+    func loadLocalProjects() -> (active: [BuilderProject], archived: [BuilderProject]) {
+        let sorted = loadLocalProjectIndex().sorted { $0.updatedAt > $1.updatedAt }
+        return (
+            sorted.filter { $0.status != "archived" },
+            sorted.filter { $0.status == "archived" }
+        )
+    }
+
+    func createLocalProject(userId: String, name: String, platform: String = "swiftui") -> BuilderProject {
+        let now = Self.timestamp()
+        let project = BuilderProject(
+            id: UUID().uuidString,
+            userId: userId,
+            name: name,
+            description: nil,
+            slug: Self.localSlug(from: name),
+            platform: platform,
+            status: "active",
+            currentVersionId: nil,
+            settings: nil,
+            createdAt: now,
+            updatedAt: now
+        )
+        saveLocalProject(project)
+        return project
+    }
+
+    func saveLocalProject(_ project: BuilderProject) {
+        var projects = loadLocalProjectIndex()
+        projects.removeAll { $0.id == project.id }
+        projects.insert(project, at: 0)
+        saveLocalProjectIndex(projects)
+    }
+
+    func updateLocalProject(
+        id: String,
+        name: String? = nil,
+        status: String? = nil,
+        settings: [String: AnyCodableValue]? = nil,
+        replaceSettings: Bool = false
+    ) -> BuilderProject? {
+        var projects = loadLocalProjectIndex()
+        guard let index = projects.firstIndex(where: { $0.id == id }) else { return nil }
+
+        let existing = projects[index]
+        let nextName = name ?? existing.name
+        let nextSettings: [String: AnyCodableValue]?
+        if replaceSettings {
+            nextSettings = settings
+        } else if let settings {
+            nextSettings = (existing.settings ?? [:]).merging(settings) { _, new in new }
+        } else {
+            nextSettings = existing.settings
+        }
+
+        let updated = BuilderProject(
+            id: existing.id,
+            userId: existing.userId,
+            name: nextName,
+            description: existing.description,
+            slug: name == nil ? existing.slug : Self.localSlug(from: nextName),
+            platform: existing.platform,
+            status: status ?? existing.status,
+            currentVersionId: existing.currentVersionId,
+            settings: nextSettings?.isEmpty == true ? nil : nextSettings,
+            createdAt: existing.createdAt,
+            updatedAt: Self.timestamp()
+        )
+
+        projects.remove(at: index)
+        projects.insert(updated, at: 0)
+        saveLocalProjectIndex(projects)
+        return updated
+    }
+
+    func deleteLocalProject(id: String) {
+        var projects = loadLocalProjectIndex()
+        projects.removeAll { $0.id == id }
+        saveLocalProjectIndex(projects)
     }
 
     private func normalizedAttachmentRelativePath(_ relativePath: String) -> String? {

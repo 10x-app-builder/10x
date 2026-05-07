@@ -3,6 +3,44 @@ import XCTest
 @testable import TenXAppCore
 
 final class LocalProjectStoreEnvironmentTests: XCTestCase {
+    func testLocalProjectIndexCreatesUpdatesArchivesAndDeletesProjects() async throws {
+        let store = LocalProjectStore()
+        let projectName = "Local Project \(UUID().uuidString)"
+        let renamedProjectName = "Renamed Local Project \(UUID().uuidString)"
+
+        let project = await store.createLocalProject(userId: "local-user", name: projectName)
+        addTeardownBlock {
+            await store.deleteLocalProject(id: project.id)
+            await store.deleteProjectData(projectName: project.name, projectId: project.id)
+            await store.deleteProjectData(projectName: renamedProjectName, projectId: project.id)
+        }
+
+        var loaded = await store.loadLocalProjects()
+        XCTAssertTrue(loaded.active.contains { $0.id == project.id })
+        XCTAssertFalse(loaded.archived.contains { $0.id == project.id })
+
+        let renamed = await store.updateLocalProject(
+            id: project.id,
+            name: renamedProjectName,
+            settings: ["source": .string("local")],
+            replaceSettings: true
+        )
+        XCTAssertEqual(renamed?.name, renamedProjectName)
+        XCTAssertEqual(renamed?.settings?["source"]?.stringValue, "local")
+
+        let archived = await store.updateLocalProject(id: project.id, status: "archived")
+        XCTAssertEqual(archived?.status, "archived")
+
+        loaded = await store.loadLocalProjects()
+        XCTAssertFalse(loaded.active.contains { $0.id == project.id })
+        XCTAssertTrue(loaded.archived.contains { $0.id == project.id })
+
+        await store.deleteLocalProject(id: project.id)
+        loaded = await store.loadLocalProjects()
+        XCTAssertFalse(loaded.active.contains { $0.id == project.id })
+        XCTAssertFalse(loaded.archived.contains { $0.id == project.id })
+    }
+
     func testLoadEnvironmentVariablesRepairsStaleClientDotEnvFromMetadata() async throws {
         let store = LocalProjectStore()
         let projectName = "Env Repair \(UUID().uuidString)"

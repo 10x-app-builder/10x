@@ -41,5 +41,6 @@ out/
 # Local previews and generated release-site artifacts
 output/
 .vercel
+AGENTS.md
 
 .build-codex-integrations-core

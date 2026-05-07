@@ -1,7 +1,7 @@
 import Foundation
 
-/// Tool definitions sent to Claude via the proxy endpoint.
-/// These match the Anthropic tool_use JSON schema format.
+/// Tool definitions for the builder loop.
+/// These are authored in Anthropic tool_use shape and converted when the active provider needs another format.
 struct BuilderIntegrationToolAvailability: Sendable {
     var hasSupabaseAccess: Bool = false
     var hasSuperwallAccess: Bool = false

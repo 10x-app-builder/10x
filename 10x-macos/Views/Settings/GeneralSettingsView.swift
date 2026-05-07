@@ -4,11 +4,13 @@ struct GeneralSettingsView: View {
     @Environment(AuthManager.self) private var auth
     @Environment(BillingViewModel.self) private var billing
     @State private var selectedUpdateChannel = AppUpdateChannel.preferredChannel()
+    @State private var selectedCodexModel = Config.codexOAuthModel
 
     var body: some View {
         SettingsPageContainer {
             SettingsPageHeader("Settings")
             profileCard
+            modelCard
             supportCard
             updatesCard
             sessionCard
@@ -83,6 +85,57 @@ struct GeneralSettingsView: View {
                     }
                 }
             }
+        }
+    }
+
+    // MARK: - Model
+
+    private var modelCard: some View {
+        SettingsPanel("Model") {
+            VStack(alignment: .leading, spacing: Theme.spacingLG) {
+                HStack(alignment: .firstTextBaseline, spacing: Theme.spacingMD) {
+                    Text("Codex Model")
+                        .font(Theme.geist(14, weight: .semibold))
+                        .foregroundStyle(Theme.textPrimary)
+
+                    Spacer()
+
+                    SettingsMetaChip(
+                        text: Config.isCodexOAuthModelExternallyConfigured
+                            ? "Environment override"
+                            : "Default: \(Config.defaultCodexOAuthModel)"
+                    )
+                }
+
+                Picker("Codex Model", selection: codexModelBinding) {
+                    ForEach(Config.codexOAuthModelOptions) { option in
+                        Text(option.title).tag(option.id)
+                    }
+                }
+                .pickerStyle(.menu)
+                .disabled(Config.isCodexOAuthModelExternallyConfigured)
+
+                Text(selectedCodexModelDescription)
+                    .font(Theme.geist(12))
+                    .foregroundStyle(Theme.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+
+                VStack(spacing: Theme.spacingSM) {
+                    SettingsInsetRow {
+                        accountRow(label: "Active Model", value: Config.codexOAuthModel, monospace: true)
+                    }
+
+                    SettingsInsetRow {
+                        accountRow(
+                            label: "Provider",
+                            value: Config.useCodexOAuthGeneration ? "Codex OAuth" : "Claude proxy"
+                        )
+                    }
+                }
+            }
+        }
+        .onAppear {
+            selectedCodexModel = Config.codexOAuthModel
         }
     }
 
@@ -222,5 +275,20 @@ struct GeneralSettingsView: View {
                 newValue.persist()
             }
         )
+    }
+
+    private var codexModelBinding: Binding<String> {
+        Binding(
+            get: { selectedCodexModel },
+            set: { newValue in
+                selectedCodexModel = newValue
+                Config.setCodexOAuthModel(newValue)
+            }
+        )
+    }
+
+    private var selectedCodexModelDescription: String {
+        Config.codexOAuthModelOptions.first(where: { $0.id == selectedCodexModel })?.description
+            ?? "Custom Codex model selected by environment."
     }
 }

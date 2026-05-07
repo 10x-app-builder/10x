@@ -61,19 +61,19 @@ final class BillingViewModel {
     private var statusClearTask: Task<Void, Never>?
 
     var paymentsEnabled: Bool {
-        Config.paymentsEnabled
+        Config.requiresSignIn && Config.paymentsEnabled
     }
 
     var signupBonusEnabled: Bool {
-        Config.signupBonusEnabled
+        Config.requiresSignIn && Config.signupBonusEnabled
     }
 
     var isTestMode: Bool {
-        Config.billingTestMode
+        Config.billingTestMode || !Config.requiresSignIn
     }
 
     var testModeNotice: String {
-        "Billing is unavailable in this build."
+        Config.requiresSignIn ? "Billing is unavailable in this build." : "Billing is unavailable in local mode."
     }
 
     var totalCredits: CreditAmount {
@@ -164,6 +164,11 @@ final class BillingViewModel {
     }
 
     func presentCatalog() {
+        guard Config.requiresSignIn else {
+            applyLocalMode()
+            setStatus(testModeNotice, kind: .info, autoClearAfter: 6)
+            return
+        }
         isCatalogPresented = true
     }
 
@@ -172,6 +177,11 @@ final class BillingViewModel {
     }
 
     func refresh(accessToken: String, captureDelta: Bool = false) async {
+        guard Config.requiresSignIn else {
+            applyLocalMode()
+            return
+        }
+
         let previousTotal = summary?.totalCredits
         if showsInitialLoader {
             isLoading = true
@@ -221,6 +231,14 @@ final class BillingViewModel {
     }
 
     func refreshInvoices(accessToken: String, force: Bool = false, preserveExistingOnEmpty: Bool = true) async {
+        guard Config.requiresSignIn else {
+            invoices = []
+            isLoadingInvoices = false
+            hasLoadedInvoices = true
+            invoiceErrorMessage = nil
+            return
+        }
+
         if hasLoadedInvoices && !force {
             return
         }
@@ -542,6 +560,11 @@ final class BillingViewModel {
     }
 
     func handleDeepLink(_ url: URL, accessToken: String) async {
+        guard Config.requiresSignIn else {
+            applyLocalMode()
+            return
+        }
+
         guard
             url.scheme == "app.10x.macos",
             url.host == "billing",
@@ -784,5 +807,27 @@ final class BillingViewModel {
             return true
         }
         return false
+    }
+
+    private func applyLocalMode() {
+        inFlightRefreshTask?.cancel()
+        inFlightInvoicesTask?.cancel()
+        billingFlowRefreshTask?.cancel()
+        inFlightRefreshTask = nil
+        inFlightInvoicesTask = nil
+        billingFlowRefreshTask = nil
+        summary = nil
+        history = BillingHistoryResponse(usageLogs: [], creditEvents: [])
+        catalog = BillingCatalogResponse(currentPlanId: nil, subscriptions: [], creditPacks: [])
+        invoices = []
+        isLoading = false
+        isLoadingInvoices = false
+        hasLoadedInitialState = true
+        hasLoadedInvoices = true
+        invoiceErrorMessage = nil
+        errorMessage = nil
+        latestBalanceDelta = nil
+        pendingAction = nil
+        optimisticPlanId = nil
     }
 }

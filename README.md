@@ -13,7 +13,7 @@ An AI-powered iOS app builder for macOS. Describe the app you want, and 10x gene
 3. **Build mode** — the AI writes SwiftUI code using file tools (create, edit, search, etc.)
 4. **Live preview** — the generated app is compiled and launched on the iOS Simulator with a screenshot captured back into the UI
 
-The AI runs a full agentic tool loop client-side: it calls Claude via a thin API proxy, parses `tool_use` blocks, executes file operations locally, and loops until the task is complete.
+The AI runs a full agentic tool loop client-side: it calls Claude via a thin API proxy by default, or Codex via the local Codex OAuth session when enabled, parses tool calls, executes file operations locally, and loops until the task is complete.
 
 ## Architecture
 
@@ -28,9 +28,9 @@ TenXAppApp (@main)
 │       └── PreviewPanelView    # Simulator preview, plan view
 │
 └── BuilderViewModel (@Observable, state machine)
-    ├── GenerationService       # Claude tool loop orchestration
+    ├── GenerationService       # Model tool loop orchestration
     │   ├── BuilderPrompts      # Mode-aware system prompts
-    │   ├── BuilderToolDefs     # Tool schemas for Claude
+    │   ├── BuilderToolDefs     # Tool schemas for the active model provider
     │   └── ToolExecutor        # File I/O, search, run_command
     ├── XcodePreviewService     # Project scaffolding (XcodeGen)
     ├── SimulatorPreviewService # Simulator boot, build, screenshot
@@ -42,7 +42,7 @@ TenXAppApp (@main)
 
 | Service | Role |
 |---------|------|
-| **GenerationService** | Owns the Claude tool loop — streams responses, parses tool calls, executes them via ToolExecutor, repeats until done |
+| **GenerationService** | Owns the model tool loop — streams responses, parses tool calls, executes them via ToolExecutor, repeats until done |
 | **ToolExecutor** | Executes file operations (create/edit/read/delete/search) against the real filesystem and maintains an in-memory file tree |
 | **XcodePreviewService** | Writes generated Swift files to disk, creates `project.yml`, runs XcodeGen to produce `.xcodeproj` |
 | **SimulatorPreviewService** | Boots an iPhone simulator, runs `xcodebuild`, installs the app, launches it, captures a screenshot |
@@ -54,10 +54,10 @@ TenXAppApp (@main)
 ```
 User message → BuilderViewModel.sendMessage()
   → GenerationService.runGeneration()
-    → POST to Claude proxy (streaming NDJSON)
+    → Stream from Claude proxy or Codex OAuth Responses backend
     → Parse tool_use blocks
     → ToolExecutor writes files to disk
-    → Loop until Claude stops or ask_user
+    → Loop until the model stops or ask_user
   → Events update ViewModel (@Observable)
   → SwiftUI re-renders reactively
   → LocalProjectStore persists state
@@ -99,7 +99,7 @@ User message → BuilderViewModel.sendMessage()
 │   ├── XcodePreviewService.swift  # Xcode project scaffolding
 │   ├── SimulatorPreviewService.swift  # Simulator control
 │   └── Builder/
-│       ├── GenerationService.swift     # Claude tool loop
+│       ├── GenerationService.swift     # Model tool loop
 │       ├── BuilderPrompts.swift        # System prompts
 │       ├── BuilderToolDefinitions.swift # Tool schemas
 │       └── ToolExecutor.swift          # File tool execution
@@ -129,7 +129,7 @@ User message → BuilderViewModel.sendMessage()
 
 3. Build and run (`Cmd+R`). The app targets macOS 14+.
 
-4. On first launch, enter your API token on the login screen (or use "Continue without Auth" for local dev).
+Debug builds start in local mode by default: no app sign-in is required, and projects are saved under `~/Library/Developer/TenXApp`. Set `REQUIRE_SIGN_IN=YES` when you want to test hosted auth and backend project sync.
 
 ### Environment
 
@@ -142,6 +142,12 @@ The app reads config from `Config.swift` plus Xcode build settings. Public defau
 | `supabaseAnonKey` | `sb_publishable_your_key` | Supabase publishable key |
 | `hostedAppsBaseURL` | `https://apps.example.invalid` | Base URL for hosted app pages |
 | `sparkleFeedURL` | `https://downloads.example.invalid/appcast.xml` | Sparkle appcast feed |
+| `REQUIRE_SIGN_IN` | Debug: `false`, Release: `true` | Require hosted auth instead of the local development session |
+| `USE_CODEX_OAUTH_GENERATION` / `CODEX_OAUTH_GENERATION` | Debug: `true`, Release: `false` | Use the local Codex OAuth session instead of the Claude proxy for generation |
+| `CODEX_OAUTH_MODEL` | `gpt-5.5` | Codex model used when OAuth generation is enabled. Local builds can also change this in Settings > General. |
+| `CODEX_RESPONSES_BASE_URL` | `https://chatgpt.com/backend-api/codex` | Codex Responses backend base URL |
+
+To use Codex OAuth generation locally, run `codex login`. The app reads and refreshes the same `auth.json` used by the Codex CLI. Set `CODEX_AUTH_FILE` or `CODEX_HOME` if your Codex auth file is outside `~/.codex/auth.json`.
 
 ## Release Channels
 
@@ -196,7 +202,7 @@ When a user creates an app, 10x writes files to:
 ## Tech Stack
 
 - **Swift 5.9** / **SwiftUI** — SwiftUI-first app with a small set of Swift package dependencies
-- **Claude API** (via proxy) — agentic tool loop with streaming
+- **Claude API** (via proxy) or **Codex OAuth** — agentic tool loop with streaming
 - **XcodeGen** — generates Xcode projects from YAML specs
 - **xcodebuild + simctl** — builds and previews on iOS Simulator
 - **Supabase** — authentication (token-based MVP)
