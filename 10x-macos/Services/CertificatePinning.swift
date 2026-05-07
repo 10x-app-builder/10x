@@ -31,15 +31,14 @@ enum CertificatePinning {
     /// SubjectPublicKeyInfo SHA-256 hashes (base64) of the pinned public
     /// keys. Populate with at least one primary pin and one backup pin
     /// per host before flipping `enforce` on.
-    static let pinnedKeyHashes: [String: Set<String>] = [
-        // "api.10x.app": [
-        //     "PRIMARY_BASE64_SPKI_SHA256_HERE",
-        //     "BACKUP_BASE64_SPKI_SHA256_HERE",
-        // ],
-        // "<supabase-host>": [
-        //     "...",
-        // ],
-    ]
+    static let pinnedKeyHashes: [String: Set<String>] = [:]
+    // Populate per-host once primary + backup SPKI SHA-256 (base64) values
+    // are available, e.g.:
+    //   "api.10x.app": [
+    //       "PRIMARY_BASE64_SPKI_SHA256_HERE",
+    //       "BACKUP_BASE64_SPKI_SHA256_HERE",
+    //   ],
+    //   "<supabase-host>": [ "..." ],
 
     /// Set to `true` only after `pinnedKeyHashes` is populated AND every
     /// auth-bearing call site has been migrated to a pinning session.
