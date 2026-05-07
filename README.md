@@ -1,4 +1,4 @@
-# 10x
+# 10x - Security Reviewed by Al3D1N | CISSP, Security X, CCISO
 
 An AI-powered iOS app builder for macOS. Describe the app you want, and 10x generates production-quality SwiftUI code, scaffolds an Xcode project, and previews it on the iOS Simulator — all from a conversational interface. The shipped beta artifact is packaged as **10x.app**.
 

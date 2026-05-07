@@ -30,17 +30,20 @@ cat > "$site_root/.vercel/project.json" <<EOF
 EOF
 
 log "Deploying static beta site to Vercel"
+# SECURITY: pass the token via VERCEL_TOKEN env var rather than --token on
+# argv. argv is visible to other processes via `ps aux` / /proc/*/cmdline
+# during the deploy window; env vars are not. Vercel CLI honors the env
+# var natively.
+export VERCEL_TOKEN
 if [[ -n "${VERCEL_SCOPE:-}" ]]; then
   npx --yes vercel@latest deploy \
     --prod \
     --yes \
-    --token "$VERCEL_TOKEN" \
     --cwd "$site_root" \
     --scope "$VERCEL_SCOPE"
 else
   npx --yes vercel@latest deploy \
     --prod \
     --yes \
-    --token "$VERCEL_TOKEN" \
     --cwd "$site_root"
 fi

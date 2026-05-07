@@ -17,6 +17,36 @@ actor ToolExecutor {
         "tenx",
     ]
 
+    /// Files at the workspace root that the model must not be able to write
+    /// or modify. Each of these — when picked up by xcodebuild, swift-build,
+    /// or another build tool that may run on the host — can result in
+    /// arbitrary host code execution. The denylist is structurally narrower
+    /// than a positive allowlist (which is the longer-term direction —
+    /// see issue #5) but closes the most exploitable extensions today.
+    private let blockedWorkspaceRootFileNames: Set<String> = [
+        "Package.swift",          // SwiftPM build settings are Turing-complete
+        "Package.resolved",
+        "Podfile",
+        "Podfile.lock",
+        "Brewfile",
+        "Makefile",
+        "GNUmakefile",
+        "Rakefile",
+        "Gemfile",
+        ".swiftpm",
+        ".npmrc",
+        ".yarnrc",
+    ]
+    private let blockedWorkspaceFileSuffixes: [String] = [
+        ".sh",                   // shell scripts ranked anywhere under workspaceRoot
+        ".bash",
+        ".zsh",
+        ".command",              // executes when double-clicked / opened
+        ".terminal",             // executes Terminal command set
+        ".xcconfig",             // controls xcodebuild settings
+        ".entitlements",         // controls codesign capabilities
+    ]
+
     /// The editable workspace root for this session.
     let workspaceRoot: URL
 
@@ -378,7 +408,15 @@ actor ToolExecutor {
     private func executeRunCommand(_ input: [String: Any]) async -> ToolResult {
         let command = input["command"] as? String ?? ""
 
-        // Block dangerous commands
+        // Block dangerous commands. NOTE: this denylist is best-effort and
+        // trivially bypassable. The real security boundary should be the
+        // approval gate (see issue #2): every run_command invocation needs
+        // an explicit user approval through approvalRequiredResult / the
+        // IntegrationApprovalRequest event before execution. Wiring that in
+        // is a larger change and lands in a follow-up; this commit closes
+        // the easier of the two leak vectors — environment inheritance —
+        // so a model-controlled command at least cannot exfiltrate secrets
+        // that happen to live in the developer's shell environment.
         let blocked = ["rm -rf /", "sudo", "mkfs", "dd if=", ":(){"]
         let cmdLower = command.lowercased()
         for b in blocked {
@@ -391,7 +429,23 @@ actor ToolExecutor {
         process.executableURL = URL(fileURLWithPath: "/bin/zsh")
         process.arguments = ["-c", command]
         process.currentDirectoryURL = sourcesDir
-        process.environment = ProcessInfo.processInfo.environment.merging(environmentVariables) { _, new in new }
+        // SECURITY: Replace the parent-environment merge with a minimal
+        // allowlist so model-issued commands cannot exfiltrate secrets that
+        // happen to live in the developer's shell environment
+        // ($OPENAI_API_KEY, $GITHUB_TOKEN, $AWS_*, etc.). Project-scoped
+        // variables are still forwarded via environmentVariables.
+        let parent = ProcessInfo.processInfo.environment
+        var baseEnv: [String: String] = [
+            "PATH": parent["PATH"] ?? "/usr/bin:/bin:/usr/sbin:/sbin",
+            "HOME": parent["HOME"] ?? NSHomeDirectory(),
+            "USER": parent["USER"] ?? NSUserName(),
+            "LOGNAME": parent["LOGNAME"] ?? NSUserName(),
+            "TMPDIR": parent["TMPDIR"] ?? NSTemporaryDirectory(),
+            "LANG": parent["LANG"] ?? "en_US.UTF-8",
+            "LC_ALL": parent["LC_ALL"] ?? "en_US.UTF-8",
+        ]
+        if let shell = parent["SHELL"] { baseEnv["SHELL"] = shell }
+        process.environment = baseEnv.merging(environmentVariables) { _, new in new }
 
         let stdout = Pipe()
         let stderr = Pipe()
@@ -1180,11 +1234,17 @@ actor ToolExecutor {
     private func resolvedWorkspaceFileURL(for path: String) -> URL? {
         let trimmed = path.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return nil }
+        // NUL bytes are never valid in a project path and confuse C-string APIs.
+        guard !trimmed.contains("\0") else { return nil }
 
+        // .standardizedFileURL is purely lexical (it only collapses `.` / `..`);
+        // without symlink resolution, a workspace symlink pointing outside the
+        // project dir is followed at I/O time and becomes an exfil/overwrite
+        // primitive. Resolve symlinks on both sides before comparing.
         let candidate = sourcesDir
             .appendingPathComponent(trimmed)
-            .standardizedFileURL
-        let root = sourcesDir.standardizedFileURL
+            .resolvingSymlinksInPath()
+        let root = sourcesDir.resolvingSymlinksInPath()
         let rootPath = root.path
         let candidatePath = candidate.path
 
@@ -1192,9 +1252,36 @@ actor ToolExecutor {
             return nil
         }
 
+        // Defense-in-depth: refuse if any ancestor on the lexical path is a
+        // symlink, even one whose resolved target is still inside `sourcesDir`.
+        let lexical = sourcesDir.appendingPathComponent(trimmed).standardizedFileURL
+        var probe = lexical
+        while probe.path.count > sourcesDir.standardizedFileURL.path.count {
+            probe.deleteLastPathComponent()
+            var isLink: AnyObject?
+            if (try? (probe as NSURL).getResourceValue(&isLink, forKey: .isSymbolicLinkKey)) != nil,
+               (isLink as? Bool) == true {
+                return nil
+            }
+        }
+
         let relativeComponents = candidate.pathComponents.dropFirst(root.pathComponents.count)
         guard !relativeComponents.contains(where: { blockedWorkspacePathComponents.contains($0) }) else {
             return nil
+        }
+
+        // SECURITY: refuse known-dangerous workspace files. The model could
+        // otherwise drop a Package.swift / Makefile / *.sh / *.xcconfig
+        // that the host then executes during a subsequent build step.
+        if let last = relativeComponents.last {
+            if blockedWorkspaceRootFileNames.contains(last) {
+                return nil
+            }
+            for suffix in blockedWorkspaceFileSuffixes {
+                if last.hasSuffix(suffix) {
+                    return nil
+                }
+            }
         }
 
         return candidate

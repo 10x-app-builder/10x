@@ -49,6 +49,21 @@ final class AuthManager {
     private static let startupRefreshTimeoutSeconds: Double = 8
     private static let accessTokenRefreshLeewaySeconds: TimeInterval = 60
 
+    /// SECURITY: dedicated ephemeral session for auth requests so that
+    /// auth-bearing traffic does not share `URLSession.shared`'s global
+    /// cookie jar, credential cache, or HTTP cache with arbitrary builder
+    /// requests. Cookies / cached credentials are explicitly disabled.
+    private static let authSession: URLSession = {
+        let config = URLSessionConfiguration.ephemeral
+        config.httpCookieAcceptPolicy = .never
+        config.httpShouldSetCookies = false
+        config.urlCredentialStorage = nil
+        config.requestCachePolicy = .reloadIgnoringLocalCacheData
+        config.timeoutIntervalForRequest = 30
+        config.timeoutIntervalForResource = 60
+        return URLSession(configuration: config)
+    }()
+
     var isAuthenticated = false
     var isCheckingAuth = false
     var activeSignInProvider: SignInProvider?
@@ -85,8 +100,17 @@ final class AuthManager {
         if let saved = authTokenStore.string(for: tokenKey, allowUserInteraction: false), !saved.isEmpty {
             accessToken = saved
             refreshToken = authTokenStore.string(for: refreshTokenKey, allowUserInteraction: false)
-            userId = UserDefaults.standard.string(forKey: userIdKey)
-            userEmail = UserDefaults.standard.string(forKey: userEmailKey)
+            // SECURITY: read userId/email from Keychain instead of
+            // UserDefaults. UserDefaults is writable by sibling processes
+            // without App Sandbox; not a credential by itself, but a
+            // sibling process can otherwise rewrite the displayed user
+            // identity to confuse the UI.
+            userId = authTokenStore.string(for: userIdKey, allowUserInteraction: false)
+            userEmail = authTokenStore.string(for: userEmailKey, allowUserInteraction: false)
+            // Best-effort scrub of any legacy UserDefaults values from
+            // pre-Keychain builds.
+            UserDefaults.standard.removeObject(forKey: userIdKey)
+            UserDefaults.standard.removeObject(forKey: userEmailKey)
             isAuthenticated = true
             isCheckingAuth = true
 
@@ -435,14 +459,16 @@ final class AuthManager {
         request.setValue(Config.supabaseAnonKey, forHTTPHeaderField: "apikey")
 
         do {
-            let (data, _) = try await URLSession.shared.data(for: request)
+            let (data, _) = try await Self.authSession.data(for: request)
             if let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
                 let id = json["id"] as? String
                 let email = json["email"] as? String
                 userId = id
                 userEmail = email
-                if let id { UserDefaults.standard.set(id, forKey: userIdKey) }
-                if let email { UserDefaults.standard.set(email, forKey: userEmailKey) }
+                if let id { authTokenStore.set(id, for: userIdKey) }
+                if let email { authTokenStore.set(email, for: userEmailKey) }
+                UserDefaults.standard.removeObject(forKey: userIdKey)
+                UserDefaults.standard.removeObject(forKey: userEmailKey)
             }
         } catch {
             print("[Auth] Failed to fetch user: \(error)")
@@ -474,16 +500,21 @@ final class AuthManager {
 
         authTokenStore.set(accessToken, for: tokenKey)
         authTokenStore.set(refreshToken, for: refreshTokenKey)
+        // Persist the user identity in Keychain alongside the token rather
+        // than UserDefaults, which is writable by sibling processes when
+        // the App Sandbox is off.
         if let userId, !userId.isEmpty {
-            UserDefaults.standard.set(userId, forKey: userIdKey)
+            authTokenStore.set(userId, for: userIdKey)
         } else {
-            UserDefaults.standard.removeObject(forKey: userIdKey)
+            authTokenStore.set(nil, for: userIdKey)
         }
         if let userEmail, !userEmail.isEmpty {
-            UserDefaults.standard.set(userEmail, forKey: userEmailKey)
+            authTokenStore.set(userEmail, for: userEmailKey)
         } else {
-            UserDefaults.standard.removeObject(forKey: userEmailKey)
+            authTokenStore.set(nil, for: userEmailKey)
         }
+        UserDefaults.standard.removeObject(forKey: userIdKey)
+        UserDefaults.standard.removeObject(forKey: userEmailKey)
 
         if syncToSupabase {
             await syncSessionToSupabaseSDK(
@@ -638,7 +669,7 @@ final class AuthManager {
         request.setValue(Config.supabaseAnonKey, forHTTPHeaderField: "apikey")
         request.httpBody = try JSONSerialization.data(withJSONObject: ["refresh_token": refreshToken])
 
-        let (data, response) = try await URLSession.shared.data(for: request)
+        let (data, response) = try await Self.authSession.data(for: request)
         guard let httpResponse = response as? HTTPURLResponse,
               httpResponse.statusCode == 200,
               let json = try JSONSerialization.jsonObject(with: data) as? [String: Any],
@@ -785,6 +816,8 @@ final class AuthManager {
 
         authTokenStore.remove(tokenKey)
         authTokenStore.remove(refreshTokenKey)
+        authTokenStore.remove(userIdKey)
+        authTokenStore.remove(userEmailKey)
         UserDefaults.standard.removeObject(forKey: userIdKey)
         UserDefaults.standard.removeObject(forKey: userEmailKey)
     }

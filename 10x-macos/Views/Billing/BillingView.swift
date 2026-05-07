@@ -470,7 +470,7 @@ struct BillingView: View {
                         if let url = invoice.hostedInvoiceURL ?? invoice.invoicePDF {
                             Button("Open") {
                                 guard let resolvedURL = URL(string: url) else { return }
-                                NSWorkspace.shared.open(resolvedURL)
+                                NSWorkspace.shared.openIfSafeWebURL(resolvedURL)
                             }
                             .buttonStyle(.plain)
                             .font(Theme.geist(11, weight: .semibold))

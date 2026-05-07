@@ -21,6 +21,12 @@ enum APIError: LocalizedError {
 }
 
 actor APIClient {
+    /// Per-line and total-body caps for streamed responses. A hostile or
+    /// compromised proxy that returns a single multi-GB line — or an
+    /// indefinite error body — can otherwise OOM the app.
+    private static let maxStreamLineBytes = 1_000_000        // 1 MiB
+    private static let maxStreamErrorBodyBytes = 100_000     // 100 KiB
+
     let baseURL: String
 
     /// Session for standard API requests so UI loads fail fast instead of hanging indefinitely.
@@ -134,8 +140,12 @@ actor APIClient {
 
         guard httpResponse.statusCode == 200 else {
             var body = ""
+            var bodyBytes = 0
             for try await line in bytes.lines {
-                body += line
+                let lineBytes = line.utf8.count + 1
+                if bodyBytes + lineBytes > APIClient.maxStreamErrorBodyBytes { break }
+                body += line + "\n"
+                bodyBytes += lineBytes
             }
             throw APIError.serverError(
                 statusCode: httpResponse.statusCode,
@@ -148,6 +158,17 @@ actor APIClient {
                 do {
                     for try await line in bytes.lines {
                         if Task.isCancelled { break }
+                        // Refuse single lines larger than maxStreamLineBytes —
+                        // a hostile / compromised proxy could otherwise OOM
+                        // the app with a multi-GB single line.
+                        guard line.utf8.count <= APIClient.maxStreamLineBytes else {
+                            throw APIError.networkError(NSError(
+                                domain: "APIClient",
+                                code: -1,
+                                userInfo: [NSLocalizedDescriptionKey:
+                                    "Stream line exceeded \(APIClient.maxStreamLineBytes) bytes; aborting."]
+                            ))
+                        }
                         let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
                         if !trimmed.isEmpty {
                             continuation.yield(trimmed)
@@ -167,6 +188,14 @@ actor APIClient {
         guard let url = URL(string: baseURL + endpoint) else {
             throw APIError.invalidURL
         }
+        // Refuse to issue authenticated-shape requests without a token. The
+        // server is the real authz gate, but failing fast here surfaces a
+        // clear error instead of an opaque 401, and prevents accidentally
+        // sending requests as anonymous when the caller intended to be
+        // authenticated.
+        guard let accessToken, !accessToken.isEmpty else {
+            throw APIError.unauthorized
+        }
         var request = URLRequest(url: url)
         request.httpMethod = method
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
@@ -180,9 +209,7 @@ actor APIClient {
             "10x-macos/\(Config.appVersion) (\(Config.appBuild))",
             forHTTPHeaderField: "User-Agent"
         )
-        if let accessToken, !accessToken.isEmpty {
-            request.setValue("Bearer \(accessToken)", forHTTPHeaderField: "Authorization")
-        }
+        request.setValue("Bearer \(accessToken)", forHTTPHeaderField: "Authorization")
         return request
     }
 

@@ -9,7 +9,10 @@ let package = Package(
         .executable(name: "10x-evals", targets: ["TenXEvals"]),
     ],
     dependencies: [
-        .package(url: "https://github.com/jpsim/Yams.git", from: "6.0.1"),
+        // Pin Yams to an exact version (matching the rest of the deps below).
+        // `from:` allows any 6.x.y; with no Package.resolved committed, that
+        // means a future malicious 6.x release would silently land in builds.
+        .package(url: "https://github.com/jpsim/Yams.git", exact: "6.0.1"),
         .package(url: "https://github.com/sparkle-project/Sparkle.git", exact: "2.9.1"),
         // Keep Xcode's package scheme and the app project on the same crypto checkout.
         .package(url: "https://github.com/apple/swift-crypto.git", exact: "4.2.0"),
@@ -62,6 +65,7 @@ let package = Package(
             ],
             resources: [
                 .copy("10x-macos/Resources/xcodegen"),
+                .copy("10x-macos/Resources/xcodegen.sha256"),
             ],
             swiftSettings: [
                 .unsafeFlags(["-enable-bare-slash-regex", "-enable-testing"]),

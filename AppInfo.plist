@@ -3,7 +3,7 @@
 <plist version="1.0">
 <dict>
     <key>ATSApplicationFontsPath</key>
-    <string>.</string>
+    <string>Fonts</string>
     <key>CFBundleIdentifier</key>
     <string>$(PRODUCT_BUNDLE_IDENTIFIER)</string>
     <key>CFBundleName</key>
@@ -52,7 +52,7 @@
     <key>SUEnableAutomaticChecks</key>
     <true/>
     <key>SUAutomaticallyUpdate</key>
-    <true/>
+    <false/>
     <key>SUFeedURL</key>
     <string>$(SPARKLE_FEED_URL)</string>
     <key>SUPublicEDKey</key>
