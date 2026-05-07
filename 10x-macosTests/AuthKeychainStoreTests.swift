@@ -3,9 +3,16 @@ import XCTest
 @testable import TenXAppCore
 
 final class AuthKeychainStoreTests: XCTestCase {
-    func testAuthTokenStoreMigratesLegacyDefaultsIntoKeychain() {
+    /// SECURITY: legacy values in UserDefaults must NOT be silently
+    /// migrated into Keychain. Without App Sandbox the bundle's UserDefaults
+    /// plist is writable by sibling processes; the previous migration was
+    /// a session-fixation primitive (issue #9). The new contract is:
+    ///   - return nil when no Keychain value is present
+    ///   - scrub any leftover legacy UserDefaults value (so an attacker
+    ///     can't trigger the migration by clearing the Keychain entry)
+    func testAuthTokenStoreDoesNotMigrateLegacyDefaults() {
         let key = "tenx_access_token"
-        let suiteName = "AuthTokenStoreMigratesLegacyDefaultsIntoKeychain"
+        let suiteName = "AuthTokenStoreDoesNotMigrateLegacyDefaults"
         let service = "app.10x.tests.auth.tokens.\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: suiteName)!
         defaults.set("legacy-token", forKey: key)
@@ -17,9 +24,12 @@ final class AuthKeychainStoreTests: XCTestCase {
 
         let store = AuthTokenStore(service: service, userDefaultsSuiteName: suiteName)
 
-        XCTAssertEqual(store.string(for: key), "legacy-token")
+        // Legacy value must NOT be adopted as a credential.
+        XCTAssertNil(store.string(for: key))
+        // Legacy value must be scrubbed.
         XCTAssertNil(defaults.string(forKey: key))
-        XCTAssertEqual(AuthKeychainStore.string(for: key, service: service), "legacy-token")
+        // Keychain must remain empty (no silent migration).
+        XCTAssertNil(AuthKeychainStore.string(for: key, service: service))
     }
 
     func testAuthTokenStoreRemovesKeychainValue() {
@@ -54,9 +64,11 @@ final class AuthKeychainStoreTests: XCTestCase {
         XCTAssertTrue(store.hasValue(for: key, allowUserInteraction: false))
     }
 
-    func testKeychainAuthLocalStorageMigratesLegacyUserDefaultsData() throws {
+    /// SECURITY: see testAuthTokenStoreDoesNotMigrateLegacyDefaults.
+    /// Same contract for KeychainAuthLocalStorage (Supabase session store).
+    func testKeychainAuthLocalStorageDoesNotMigrateLegacyUserDefaults() throws {
         let key = "supabase.session"
-        let suiteName = "KeychainAuthLocalStorageMigratesLegacyUserDefaultsData"
+        let suiteName = "KeychainAuthLocalStorageDoesNotMigrateLegacyUserDefaults"
         let service = "app.10x.tests.auth.supabase.\(UUID().uuidString)"
         let storage = KeychainAuthLocalStorage(
             service: service,
@@ -73,11 +85,14 @@ final class AuthKeychainStoreTests: XCTestCase {
             defaults.removePersistentDomain(forName: suiteName)
         }
 
-        let migrated = try storage.retrieve(key: key)
+        let retrieved = try storage.retrieve(key: key)
 
-        XCTAssertEqual(migrated, legacyData)
+        // Legacy value must NOT be returned as the active session.
+        XCTAssertNil(retrieved)
+        // Legacy value must be scrubbed from UserDefaults.
         XCTAssertNil(defaults.data(forKey: legacyKey))
-        XCTAssertEqual(AuthKeychainStore.data(for: key, service: service), legacyData)
+        // Keychain must remain empty (no silent migration).
+        XCTAssertNil(AuthKeychainStore.data(for: key, service: service))
     }
 
     func testSupabaseManagementTokenStoreUsesKeychain() {
