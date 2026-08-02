@@ -118,7 +118,7 @@ User message → BuilderViewModel.sendMessage()
 
 1. Clone the repo:
    ```bash
-   git clone https://github.com/your-org/10x.git
+   git clone https://github.com/10x-app-builder/10x.git
    cd 10x
    ```
 
